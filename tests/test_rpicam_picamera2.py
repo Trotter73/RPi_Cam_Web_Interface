@@ -34,6 +34,9 @@ class FakeCamera(rpicam_picamera2.CameraAdapter):
     def set_controls(self, controls):
         self.controls = controls
 
+    def set_orientation(self, rotation, hflip, vflip):
+        self.orientation = (rotation, hflip, vflip)
+
 
 class Picamera2BackendTests(unittest.TestCase):
     def test_read_config_ignores_comments_and_blank_lines(self):
@@ -105,6 +108,43 @@ class Picamera2BackendTests(unittest.TestCase):
                 "/var/www/media/test.mp4",
             ],
         )
+
+    def make_state(self, tmp, **config):
+        base = dict(rpicam_picamera2.DEFAULT_CONFIG)
+        base["user_config"] = str(Path(tmp) / "uconfig")
+        base["status_file"] = str(Path(tmp) / "status")
+        return rpicam_picamera2.BackendState(
+            config={**base, **config}, camera=FakeCamera(), base_config=base
+        )
+
+    def test_rotation_and_flip_reach_the_camera(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.make_state(tmp)
+            state.handle_command("ro 180")
+            self.assertEqual(state.camera.orientation, (180, False, False))
+            state.handle_command("fl 1")
+            self.assertEqual(state.camera.orientation, (180, True, False))
+
+    def test_white_balance_reaches_the_camera(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.make_state(tmp)
+            state.handle_command("wb sun")
+            self.assertEqual(state.camera.controls["AwbMode"], 5)
+            self.assertTrue(state.camera.controls["AwbEnable"])
+            state.handle_command("wb off")
+            state.handle_command("ag 200 120")
+            self.assertFalse(state.camera.controls["AwbEnable"])
+            self.assertEqual(state.camera.controls["ColourGains"], (2.0, 1.2))
+
+    def test_saved_settings_are_applied_at_start_and_cleared_by_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.make_state(tmp, rotation="90", white_balance="cloudy")
+            state.start_camera()
+            self.assertEqual(state.camera.orientation, (90, False, False))
+            self.assertEqual(state.camera.controls["AwbMode"], 6)
+            state.handle_command("rs 1")
+            self.assertEqual(state.camera.orientation, (0, False, False))
+            self.assertEqual(state.camera.controls["AwbMode"], 0)
 
 
 if __name__ == "__main__":

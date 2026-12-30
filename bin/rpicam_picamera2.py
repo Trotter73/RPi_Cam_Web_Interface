@@ -19,11 +19,17 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
 
+BACKEND_VERSION = "patch 2"
+
 DEFAULT_CONFIG: Dict[str, str] = {
     "annotation": "RPi Cam %Y.%M.%D_%h:%m:%s",
     "brightness": "50",
     "contrast": "0",
     "saturation": "0",
+    "sharpness": "0",
+    "iso": "0",
+    "shutter_speed": "0",
+    "metering_mode": "average",
     "exposure_compensation": "0",
     "exposure_mode": "auto",
     "white_balance": "auto",
@@ -70,6 +76,10 @@ CONFIG_COMMANDS = {
     "ec": "exposure_compensation",
     "em": "exposure_mode",
     "wb": "white_balance",
+    "sh": "sharpness",
+    "is": "iso",
+    "ss": "shutter_speed",
+    "mm": "metering_mode",
     "qu": "image_quality",
     "bi": "video_bitrate",
     "vi": "video_split",
@@ -87,7 +97,6 @@ NO_OP_COMMANDS = {
     "cn",
     "hp",
     "ie",
-    "is",
     "mf",
     "mi",
     "mn",
@@ -96,16 +105,48 @@ NO_OP_COMMANDS = {
     "mb",
     "me",
     "mz",
-    "mm",
     "qp",
     "ri",
     "rl",
-    "sh",
     "st",
     "vp",
     "vs",
     "wd",
 }
+
+# Web UI names mapped to the nearest libcamera mode. The numbers are the values
+# of libcamera's AwbModeEnum, AeExposureModeEnum and AeMeteringModeEnum.
+# White balance "off" is handled separately, using the manual gains.
+AWB_MODES = {
+    "auto": 0,
+    "greyworld": 0,
+    "incandescent": 1,
+    "horizon": 1,
+    "tungsten": 2,
+    "fluorescent": 3,
+    "sun": 5,
+    "flash": 5,
+    "cloudy": 6,
+    "shade": 6,
+}
+
+# Anything not listed uses the normal mode (0).
+EXPOSURE_MODES = {
+    "sports": 1,
+    "night": 2,
+    "nightpreview": 2,
+    "verylong": 2,
+}
+
+METERING_MODES = {
+    "average": 0,
+    "backlit": 0,
+    "spot": 1,
+    "matrix": 2,
+}
+
+# Picamera2's default preview frame duration limits, in microseconds.
+PREVIEW_FRAME_LIMITS = (100, 83333)
 
 
 def parse_bool(value: str) -> bool:
@@ -189,10 +230,14 @@ def thumbnail_name(data_file: Path, kind: str, index: str) -> Path:
     return data_file.with_name(f"{data_file.name}.{kind}{index}.th.jpg")
 
 
-def ffmpeg_remux_command(fps: int, input_file: Path, output_file: Path) -> List[str]:
+def ffmpeg_remux_command(fps: int, input_file: Path, output_file: Path, rotation: int = 0) -> List[str]:
+    # The camera cannot turn video by 90 degrees, so tag the MP4 for the player
+    # to rotate. ffmpeg counts anticlockwise, the web UI counts clockwise.
+    rotate = ["-display_rotation", str(-rotation)] if rotation in {90, 270} else []
     return [
         "ffmpeg",
         "-y",
+        *rotate,
         "-framerate",
         str(fps),
         "-i",
@@ -222,66 +267,140 @@ class CameraAdapter:
     def set_controls(self, controls: Dict[str, object]) -> None:
         raise NotImplementedError
 
+    def set_orientation(self, rotation: int, hflip: bool, vflip: bool) -> None:
+        raise NotImplementedError
+
 
 class Picamera2Adapter(CameraAdapter):
     def __init__(self) -> None:
+        from libcamera import Transform
         from picamera2 import Picamera2
         from picamera2.encoders import H264Encoder
         from picamera2.outputs import FileOutput
 
+        self._transform_cls = Transform
         self._picamera2_cls = Picamera2
         self._h264_encoder_cls = H264Encoder
         self._file_output_cls = FileOutput
         self.picam2 = Picamera2()
         self.recording = False
+        # Capturing while another thread stops the camera would wait forever.
+        self._lock = threading.RLock()
+        self._controls: Dict[str, object] = {}
+        self._flips = (False, False)
+        self._software_rotation = 0
+        self._software_flips = (False, False)
+
+    def _check_flips(self) -> None:
+        """Find any flip the camera refused, so that it can be done in software."""
+        # libcamera ignores flips a sensor cannot do, and reports what it used.
+        actual = self.picam2.camera_config["transform"]
+        hflip, vflip = self._flips
+        self._software_flips = (hflip != bool(actual.hflip), vflip != bool(actual.vflip))
+        logging.info(
+            "Orientation: wanted hflip=%s vflip=%s, camera gave hflip=%s vflip=%s, software rotation=%s",
+            hflip, vflip, bool(actual.hflip), bool(actual.vflip), self._software_rotation,
+        )
+
+    def _transform(self) -> object:
+        hflip, vflip = self._flips
+        return self._transform_cls(hflip=hflip, vflip=vflip)
+
+    def _supported_controls(self) -> Dict[str, object]:
+        # Picamera2 raises an error for controls this camera does not have.
+        available = self.picam2.camera_controls
+        return {name: value for name, value in self._controls.items() if name in available}
+
+    def _preview_controls(self) -> Dict[str, object]:
+        controls = self._supported_controls()
+        shutter = int(controls.get("ExposureTime", 0))
+        shortest, longest = PREVIEW_FRAME_LIMITS
+        if "FrameDurationLimits" in self.picam2.camera_controls:
+            controls["FrameDurationLimits"] = (shortest, max(longest, shutter))
+        return controls
 
     def _configure_preview(self) -> None:
         if self.picam2.started:
             self.picam2.stop()
-        config = self.picam2.create_preview_configuration()
+        # configure() clears earlier controls, so they are passed in every time.
+        config = self.picam2.create_preview_configuration(
+            transform=self._transform(),
+            controls=self._preview_controls(),
+        )
         self.picam2.configure(config)
+        self._check_flips()
         self.picam2.start()
 
     def start(self) -> None:
-        if not self.picam2.started:
-            self._configure_preview()
+        with self._lock:
+            if not self.picam2.started:
+                self._configure_preview()
 
     def stop(self) -> None:
-        if self.recording:
-            self.stop_recording()
-        if self.picam2.started:
-            self.picam2.stop()
+        with self._lock:
+            if self.recording:
+                self.stop_recording()
+            if self.picam2.started:
+                self.picam2.stop()
 
     def capture_jpeg(self, path: Path, size: Optional[tuple[int, int]] = None, quality: int = 85) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.picam2.capture_file(str(path))
+        with self._lock:
+            if not self.picam2.started:
+                raise RuntimeError("Camera is not running")
+            self.picam2.capture_file(str(path))
+            rotation = self._software_rotation
+            hflip, vflip = self._software_flips
+        if rotation or hflip or vflip:
+            turn_jpeg(path, rotation, hflip, vflip)
         if size:
             resize_jpeg(path, path, size, quality)
 
     def start_recording(self, path: Path, width: int, height: int, fps: int, bitrate: int) -> None:
-        if self.recording:
-            return
-        if self.picam2.started:
-            self.picam2.stop()
-        config = self.picam2.create_video_configuration(
-            main={"size": (width, height)},
-            controls={"FrameRate": fps},
-        )
-        self.picam2.configure(config)
-        encoder = self._h264_encoder_cls(bitrate=bitrate)
-        output = self._file_output_cls(str(path))
-        self.picam2.start_recording(encoder, output)
-        self.recording = True
+        with self._lock:
+            if self.recording:
+                return
+            if self.picam2.started:
+                self.picam2.stop()
+            config = self.picam2.create_video_configuration(
+                main={"size": (width, height)},
+                transform=self._transform(),
+                controls={**self._supported_controls(), "FrameRate": fps},
+            )
+            self.picam2.configure(config)
+            self._check_flips()
+            encoder = self._h264_encoder_cls(bitrate=bitrate)
+            output = self._file_output_cls(str(path))
+            self.picam2.start_recording(encoder, output)
+            self.recording = True
 
     def stop_recording(self) -> None:
-        if self.recording:
-            self.picam2.stop_recording()
-            self.recording = False
-            self._configure_preview()
+        with self._lock:
+            if self.recording:
+                self.picam2.stop_recording()
+                self.recording = False
+                self._configure_preview()
 
     def set_controls(self, controls: Dict[str, object]) -> None:
-        if controls:
-            self.picam2.set_controls(controls)
+        with self._lock:
+            self._controls = dict(controls)
+            if self.picam2.started:
+                self.picam2.set_controls(
+                    self._supported_controls() if self.recording else self._preview_controls()
+                )
+
+    def set_orientation(self, rotation: int, hflip: bool, vflip: bool) -> None:
+        with self._lock:
+            # The camera can flip, and so turn by 180 degrees, but not by 90 or 270.
+            half_turn = rotation == 180
+            flips = (hflip != half_turn, vflip != half_turn)
+            self._software_rotation = rotation if rotation in {90, 270} else 0
+            if flips == self._flips:
+                return
+            self._flips = flips
+            # A flip needs a camera restart. When recording, it waits for the end.
+            if self.picam2.started and not self.recording:
+                self._configure_preview()
 
 
 class PillowPlaceholderAdapter(CameraAdapter):
@@ -319,6 +438,28 @@ class PillowPlaceholderAdapter(CameraAdapter):
     def set_controls(self, controls: Dict[str, object]) -> None:
         pass
 
+    def set_orientation(self, rotation: int, hflip: bool, vflip: bool) -> None:
+        pass
+
+
+def turn_jpeg(path: Path, rotation: int, hflip: bool, vflip: bool) -> None:
+    """Flip a JPEG, then turn it clockwise by 0, 90 or 270 degrees."""
+    from PIL import Image
+
+    with Image.open(path) as image:
+        extra = {"exif": image.info["exif"]} if "exif" in image.info else {}
+        result = image.convert("RGB")
+    if hflip:
+        result = result.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    if vflip:
+        result = result.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    # Pillow counts anticlockwise.
+    if rotation == 90:
+        result = result.transpose(Image.Transpose.ROTATE_270)
+    elif rotation == 270:
+        result = result.transpose(Image.Transpose.ROTATE_90)
+    result.save(path, "JPEG", quality=90, **extra)
+
 
 def resize_jpeg(source: Path, destination: Path, size: tuple[int, int], quality: int = 85) -> None:
     from PIL import Image
@@ -342,6 +483,7 @@ def atomic_capture(
 class BackendState:
     config: Dict[str, str]
     camera: CameraAdapter
+    base_config: Dict[str, str] = field(default_factory=lambda: dict(DEFAULT_CONFIG))
     running: bool = False
     video: bool = False
     timelapse: bool = False
@@ -396,6 +538,8 @@ class BackendState:
         with self.lock:
             if self.running:
                 return
+            self.update_orientation()
+            self.update_controls()
             self.camera.start()
             self.running = True
             self.write_status()
@@ -410,6 +554,13 @@ class BackendState:
             self.running = False
             self.write_status()
 
+    def update_orientation(self) -> None:
+        self.camera.set_orientation(
+            safe_int(self.config.get("rotation", "0"), 0),
+            parse_bool(self.config.get("hflip", "false")),
+            parse_bool(self.config.get("vflip", "false")),
+        )
+
     def update_controls(self) -> None:
         controls: Dict[str, object] = {}
         brightness = safe_int(self.config.get("brightness", "50"), 50)
@@ -420,6 +571,27 @@ class BackendState:
         controls["Contrast"] = max(0.0, 1.0 + contrast / 100.0)
         controls["Saturation"] = max(0.0, 1.0 + saturation / 100.0)
         controls["ExposureValue"] = exposure_compensation
+
+        # 0 is normal sharpening, -100 is none, 100 is strong.
+        sharpness = safe_int(self.config.get("sharpness", "0"), 0)
+        controls["Sharpness"] = max(0.0, 1.0 + sharpness / (100.0 if sharpness < 0 else 33.0))
+
+        white_balance = self.config.get("white_balance", "auto").lower()
+        if white_balance == "off":
+            controls["AwbEnable"] = False
+            controls["ColourGains"] = (
+                safe_int(self.config.get("autowbgain_r", "150"), 150) / 100.0,
+                safe_int(self.config.get("autowbgain_b", "150"), 150) / 100.0,
+            )
+        else:
+            controls["AwbEnable"] = True
+            controls["AwbMode"] = AWB_MODES.get(white_balance, 0)
+
+        controls["AeExposureMode"] = EXPOSURE_MODES.get(self.config.get("exposure_mode", "auto").lower(), 0)
+        controls["AeMeteringMode"] = METERING_MODES.get(self.config.get("metering_mode", "average").lower(), 0)
+        # 0 means automatic for both of these.
+        controls["ExposureTime"] = max(0, safe_int(self.config.get("shutter_speed", "0"), 0))
+        controls["AnalogueGain"] = max(0, safe_int(self.config.get("iso", "0"), 0)) / 100.0
         self.camera.set_controls(controls)
 
     def capture_preview(self) -> None:
@@ -493,7 +665,7 @@ class BackendState:
         fps = safe_int(self.config.get("MP4Box_fps", self.config.get("video_fps", "25")), 25)
         if self.config.get("MP4Box", "background").lower() == "off":
             return
-        cmd = ffmpeg_remux_command(fps, raw, output)
+        cmd = ffmpeg_remux_command(fps, raw, output, safe_int(self.config.get("rotation", "0"), 0))
         log_file = raw.with_suffix(".h264.log")
         with log_file.open("w") as log:
             result = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
@@ -593,11 +765,13 @@ class BackendState:
             self.save_config()
         elif code == "ro" and args:
             self.config["rotation"] = args[0]
+            self.update_orientation()
             self.save_config()
         elif code == "fl" and args:
             flip = safe_int(args[0], 0)
             self.config["hflip"] = "true" if flip in {1, 3} else "false"
             self.config["vflip"] = "true" if flip in {2, 3} else "false"
+            self.update_orientation()
             self.save_config()
         elif code == "bo" and args:
             mode = safe_int(args[0], 2)
@@ -606,9 +780,13 @@ class BackendState:
         elif code == "ag" and len(args) >= 2:
             self.config["autowbgain_r"] = args[0]
             self.config["autowbgain_b"] = args[1]
+            self.update_controls()
             self.save_config()
         elif code == "rs":
             self.user_config_file.unlink(missing_ok=True)
+            self.config = dict(self.base_config)
+            self.update_orientation()
+            self.update_controls()
         elif code == "sc":
             logging.info("Rescan command accepted")
         elif code == "sy":
@@ -693,20 +871,21 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
-    config_paths = [Path(args.config)]
-    if args.user_config:
-        config_paths.append(Path(args.user_config))
-    else:
-        default_user = Path(DEFAULT_CONFIG["user_config"])
-        if default_user.exists():
-            config_paths.append(default_user)
-    config = load_config(config_paths)
+    base_config = load_config([Path(args.config)])
+    # The installer puts this in the web folder, which may be /var/www/html.
+    user_config = Path(args.user_config or base_config["user_config"])
+    config = load_config([Path(args.config), user_config])
     configure_logging(Path(config.get("log_file", DEFAULT_CONFIG["log_file"])))
-    state = BackendState(config=config, camera=build_camera_adapter(args.placeholder_camera))
+    logging.info("Picamera2 backend %s starting, pid %s, settings from %s", BACKEND_VERSION, os.getpid(), user_config)
+    state = BackendState(config=config, camera=build_camera_adapter(args.placeholder_camera), base_config=base_config)
 
     def stop(_signum: int, _frame: object) -> None:
+        # Waiting on the FIFO resumes after a signal handler returns, so leave by
+        # raising. The "finally" below then stops the camera.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         state.stop_event.set()
-        state.stop_camera()
+        raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
