@@ -274,6 +274,7 @@
                <input id="image_button" type="button" value="Take photo" class="btn btn-primary" <?php getDisplayStyle('actions', $userLevel); ?>>
                <input id="video_button" type="button" value="Record video" class="btn" <?php getDisplayStyle('actions', $userLevel); ?>>
                <input id="timelapse_button" type="button" value="Start timelapse" class="btn" <?php getDisplayStyle('actions', $userLevel); ?>>
+               <input id="md_button" type="button" value="Detect motion" class="btn" <?php getDisplayStyle('settings', $userLevel); ?>>
                <input id="halt_button" type="button" value="Stop camera" class="btn quiet" <?php getDisplayStyle('settings', $userLevel); ?>>
             </div>
          </div>
@@ -324,6 +325,14 @@
                      selectRow('Save video as', 'bo', 'MP4Box', $options_bo);
                   ?>
                   <input type="hidden" id="fps_divider" value="<?php echo (int)configValue('fps_divider', 1); ?>">
+               </details>
+               <details class="card">
+                  <summary>Motion detection</summary>
+                  <?php
+                     sliderRow('Sensitivity', 'ds', 'motion_sensitivity', 1, 100, 50);
+                     numberRow('Stop after', 'dq', 'motion_quiet_seconds', 1, 600, 5, 'Seconds without motion');
+                  ?>
+                  <p class="about">Motion records a video. To take a photo instead, open <a href="schedule.php">Schedule</a> and change the Motion Start command from <code>ca 1</code> to <code>im</code>.</p>
                </details>
                <details class="card">
                   <summary>Live view</summary>

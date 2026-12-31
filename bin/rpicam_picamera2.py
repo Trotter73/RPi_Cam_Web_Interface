@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
 
-BACKEND_VERSION = "3"
+BACKEND_VERSION = "4"
 
 DEFAULT_CONFIG: Dict[str, str] = {
     "annotation": "RPi Cam %Y.%M.%D_%h:%m:%s",
@@ -55,6 +55,9 @@ DEFAULT_CONFIG: Dict[str, str] = {
     "video_bitrate": "17000000",
     "video_split": "0",
     "motion_detection": "false",
+    "motion_sensitivity": "50",
+    "motion_quiet_seconds": "5",
+    "motion_pipe": "/var/www/FIFO1",
     "base_path": "/var/www",
     "preview_path": "/dev/shm/mjpeg/cam.jpg",
     "image_path": "/var/www/media/im_%i_%Y%M%D_%h%m%s.jpg",
@@ -87,6 +90,8 @@ CONFIG_COMMANDS = {
     "vi": "video_split",
     "tv": "tl_interval",
     "ls": "log_size",
+    "ds": "motion_sensitivity",
+    "dq": "motion_quiet_seconds",
 }
 
 NO_OP_COMMANDS = {
@@ -152,6 +157,10 @@ PREVIEW_FRAME_LIMITS = (100, 83333)
 
 # The hardware H.264 encoder in the Pi Zero to Pi 4 stops at this size.
 MAX_VIDEO_SIZE = (1920, 1080)
+
+# Motion detection compares small pictures of this width, this far apart.
+MOTION_WIDTH = 320
+MOTION_SECONDS = 0.2
 
 
 def parse_bool(value: str) -> bool:
@@ -262,6 +271,71 @@ def ffmpeg_remux_command(fps: int, input_file: Path, output_file: Path, rotation
     ]
 
 
+class MotionDetector:
+    """Spots movement by comparing small grey pictures with a slowly updated one.
+
+    Each picture is averaged into 8 x 8 pixel cells, which hides sensor noise.
+    """
+
+    CELL = 8
+    LEARN_SECONDS = 2.0
+    FRAMES_TO_START = 2
+
+    def __init__(self) -> None:
+        self.background = None
+        self.scene = None
+        self.ready_at = 0.0
+        self.last_motion = 0.0
+        self.streak = 0
+        self.active = False
+
+    @staticmethod
+    def limits(sensitivity: int) -> tuple[float, float]:
+        """How much a cell must change (0-255), and what share of cells must."""
+        part = max(1, min(100, sensitivity)) / 100.0
+        return 30.0 * (4.0 / 30.0) ** part, 0.05 * (0.002 / 0.05) ** part
+
+    def moved(self, frame, scene: object, sensitivity: int, now: float) -> bool:
+        import numpy as np
+
+        rows, columns = (length // self.CELL for length in frame.shape)
+        cells = frame[: rows * self.CELL, : columns * self.CELL]
+        cells = cells.reshape(rows, self.CELL, columns, self.CELL).mean(axis=(1, 3), dtype=np.float32)
+        if self.background is None or scene != self.scene or cells.shape != self.background.shape:
+            self.background = cells
+            self.scene = scene
+            self.ready_at = now + self.LEARN_SECONDS
+            return False
+        change = cells - self.background
+        # Exposure changes and passing clouds shift the whole picture together.
+        change -= np.median(change)
+        level, share = self.limits(sensitivity)
+        changed = float((np.abs(change) > level).mean())
+        self.background += 0.1 * (cells - self.background)
+        if now < self.ready_at:
+            return False
+        if changed > 0.7:
+            # A light was switched, rather than something moving.
+            self.background = cells
+            return False
+        return changed >= share
+
+    def update(self, frame, scene: object, sensitivity: int, quiet_seconds: float, now: float) -> Optional[bool]:
+        """Returns True when motion starts, False when it ends, otherwise None."""
+        if self.moved(frame, scene, sensitivity, now):
+            self.streak += 1
+            self.last_motion = now
+        else:
+            self.streak = 0
+        if not self.active and self.streak >= self.FRAMES_TO_START:
+            self.active = True
+            return True
+        if self.active and now - self.last_motion >= quiet_seconds:
+            self.active = False
+            return False
+        return None
+
+
 class CameraAdapter:
     def start(self) -> None:
         raise NotImplementedError
@@ -291,6 +365,14 @@ class CameraAdapter:
     def set_orientation(self, rotation: int, hflip: bool, vflip: bool) -> None:
         raise NotImplementedError
 
+    def set_motion(self, enabled: bool) -> None:
+        """Turn the small extra pictures for motion detection on or off."""
+        raise NotImplementedError
+
+    def motion_frame(self) -> Optional[tuple]:
+        """A small grey picture and a value that changes with the scene settings."""
+        raise NotImplementedError
+
 
 class Picamera2Adapter(CameraAdapter):
     def __init__(self) -> None:
@@ -312,6 +394,37 @@ class Picamera2Adapter(CameraAdapter):
         self._software_rotation = 0
         self._software_flips = (False, False)
         self._last_orientation = ""
+        self._motion = False
+        self._scene = 0
+        self._started_at = 0.0
+
+    def _motion_stream(self, size: tuple[int, int]) -> Dict[str, object]:
+        """Extra settings for a configuration when motion detection is on."""
+        self._scene += 1
+        self._started_at = time.monotonic()
+        if not self._motion:
+            return {}
+        return {"lores": {"size": fit_size(*size, (MOTION_WIDTH, MOTION_WIDTH)), "format": "YUV420"}}
+
+    def set_motion(self, enabled: bool) -> None:
+        with self._lock:
+            if enabled == self._motion:
+                return
+            self._motion = enabled
+            # When recording, this waits for the end.
+            if self.picam2.started and not self.recording:
+                self._configure_preview()
+
+    def motion_frame(self) -> Optional[tuple]:
+        with self._lock:
+            if not self.picam2.started or time.monotonic() - self._started_at < 0.5:
+                return None
+            lores = self.picam2.camera_config.get("lores")
+            if not lores:
+                return None
+            width, height = lores["size"]
+            # The grey part of a YUV picture comes first. Rows can have padding.
+            return self.picam2.capture_array("lores")[:height, :width], self._scene
 
     def describe(self) -> Dict[str, object]:
         width, height = self.picam2.sensor_resolution
@@ -362,6 +475,7 @@ class Picamera2Adapter(CameraAdapter):
         config = self.picam2.create_preview_configuration(
             transform=self._transform(),
             controls=self._preview_controls(),
+            **self._motion_stream((640, 480)),
         )
         self.picam2.configure(config)
         self._check_flips()
@@ -437,7 +551,10 @@ class Picamera2Adapter(CameraAdapter):
                     if self.picam2.started:
                         self.picam2.stop()
         finally:
+            scene = self._scene
             self._configure_preview()
+            # The view is the same as before the photo, so nothing to relearn.
+            self._scene = scene
 
     def start_recording(self, path: Path, width: int, height: int, fps: int, bitrate: int) -> None:
         with self._lock:
@@ -451,6 +568,7 @@ class Picamera2Adapter(CameraAdapter):
                 main={"size": (width, height)},
                 transform=self._transform(),
                 controls={**self._supported_controls(), "FrameRate": fps},
+                **self._motion_stream((width, height)),
             )
             self.picam2.configure(config)
             self._check_flips()
@@ -469,6 +587,7 @@ class Picamera2Adapter(CameraAdapter):
     def set_controls(self, controls: Dict[str, object]) -> None:
         with self._lock:
             self._controls = dict(controls)
+            self._scene += 1
             if self.picam2.started:
                 self.picam2.set_controls(
                     self._supported_controls() if self.recording else self._preview_controls()
@@ -532,6 +651,12 @@ class PillowPlaceholderAdapter(CameraAdapter):
     def set_orientation(self, rotation: int, hflip: bool, vflip: bool) -> None:
         pass
 
+    def set_motion(self, enabled: bool) -> None:
+        pass
+
+    def motion_frame(self) -> Optional[tuple]:
+        return None
+
 
 def turn_jpeg(path: Path, rotation: int, hflip: bool, vflip: bool, quality: int = 90) -> None:
     """Flip a JPEG, then turn it clockwise by 0, 90 or 270 degrees."""
@@ -586,6 +711,7 @@ class BackendState:
     current_video_raw: Optional[Path] = None
     current_video_output: Optional[Path] = None
     current_video_index: Optional[str] = None
+    detector: MotionDetector = field(default_factory=MotionDetector)
 
     @property
     def media_path(self) -> Path:
@@ -631,6 +757,8 @@ class BackendState:
                 return
             self.update_orientation()
             self.update_controls()
+            self.motion = parse_bool(self.config.get("motion_detection", "false"))
+            self.camera.set_motion(self.motion)
             self.camera.start()
             self.running = True
             self.write_status()
@@ -651,6 +779,55 @@ class BackendState:
             self.camera.stop()
             self.running = False
             self.write_status()
+        self.reset_motion()
+
+    def set_motion(self, enabled: bool) -> None:
+        self.config["motion_detection"] = "true" if enabled else "false"
+        with self.lock:
+            self.motion = enabled
+            if self.running:
+                self.camera.set_motion(enabled)
+            self.write_status()
+        if not enabled:
+            self.reset_motion()
+
+    def reset_motion(self) -> None:
+        was_active = self.detector.active
+        self.detector = MotionDetector()
+        if was_active and not self.stop_event.is_set():
+            self.send_motion_event(False)
+
+    def check_motion(self) -> None:
+        if not (self.running and self.motion):
+            return
+        found = self.camera.motion_frame()
+        if found is None:
+            return
+        frame, scene = found
+        event = self.detector.update(
+            frame,
+            scene,
+            safe_int(self.config.get("motion_sensitivity", "50"), 50),
+            max(1, safe_int(self.config.get("motion_quiet_seconds", "5"), 5)),
+            time.monotonic(),
+        )
+        if event is not None:
+            self.send_motion_event(event)
+
+    def send_motion_event(self, started: bool) -> None:
+        """Tell the scheduler, which decides what to do about it."""
+        logging.info("Motion started" if started else "Motion ended")
+        try:
+            pipe = os.open(self.config["motion_pipe"], os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as error:
+            logging.warning("The scheduler isn't listening for motion: %s", error)
+            return
+        try:
+            os.write(pipe, b"1" if started else b"0")
+        except OSError as error:
+            logging.warning("Could not tell the scheduler about motion: %s", error)
+        finally:
+            os.close(pipe)
 
     def update_orientation(self) -> None:
         self.camera.set_orientation(
@@ -858,8 +1035,8 @@ class BackendState:
             else:
                 self.start_timelapse()
         elif code == "md":
-            self.motion = bool(args and args[0] == "1")
-            self.write_status()
+            self.set_motion(bool(args and args[0] == "1"))
+            self.save_config()
         elif code == "px" and len(args) >= 7:
             self.config.update(
                 {
@@ -898,6 +1075,7 @@ class BackendState:
         elif code == "rs":
             self.user_config_file.unlink(missing_ok=True)
             self.config = dict(self.base_config)
+            self.set_motion(parse_bool(self.config.get("motion_detection", "false")))
             self.update_orientation()
             self.update_controls()
         elif code == "sc":
@@ -943,6 +1121,18 @@ def preview_loop(state: BackendState) -> None:
         fps = max(1, safe_int(state.config.get("video_fps", "25"), 25))
         divider = max(1, safe_int(state.config.get("divider", "1"), 1))
         state.stop_event.wait(max(0.2, divider / fps))
+
+
+def motion_loop(state: BackendState) -> None:
+    failed = False
+    while not state.stop_event.wait(MOTION_SECONDS if not failed else 5):
+        try:
+            state.check_motion()
+            failed = False
+        except Exception:
+            if not failed:
+                logging.exception("Motion detection failed")
+            failed = True
 
 
 def fifo_loop(state: BackendState) -> None:
@@ -1006,6 +1196,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         state.start_camera()
         threading.Thread(target=preview_loop, args=(state,), daemon=True).start()
+        threading.Thread(target=motion_loop, args=(state,), daemon=True).start()
         fifo_loop(state)
     except Exception:
         logging.exception("Picamera2 backend failed")

@@ -102,18 +102,11 @@ tl_interval 30
 #
 # Motion Detection
 #
-motion_external false
-vector_preview false
-vector_mode ?
-motion_noise 1010
-motion_threshold 250
-motion_clip 0
-motion_image
-motion_initframes 0
-motion_startframes 3
-motion_stopframes 150
+# Sensitivity 1 to 100. Motion ends after this many quiet seconds.
+motion_sensitivity 50
+motion_quiet_seconds 5
+# Motion events go to the scheduler, which runs its Start and Stop commands
 motion_pipe /var/www/FIFO1
-motion_file 0
 
 #
 # File Locations

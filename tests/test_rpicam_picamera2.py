@@ -41,6 +41,12 @@ class FakeCamera(rpicam_picamera2.CameraAdapter):
     def set_controls(self, controls):
         self.controls = controls
 
+    def set_motion(self, enabled):
+        self.motion = enabled
+
+    def motion_frame(self):
+        return None
+
     def set_orientation(self, rotation, hflip, vflip):
         self.orientation = (rotation, hflip, vflip)
 
@@ -142,6 +148,39 @@ class Picamera2BackendTests(unittest.TestCase):
             state.handle_command("ag 200 120")
             self.assertFalse(state.camera.controls["AwbEnable"])
             self.assertEqual(state.camera.controls["ColourGains"], (2.0, 1.2))
+
+    def test_motion_events(self):
+        import numpy as np
+
+        noise = np.random.default_rng(1)
+
+        def picture(spot=None, light=0):
+            frame = noise.normal(100 + light, 6, (240, 320))
+            if spot is not None:
+                frame[100:150, spot : spot + 40] += 60
+            return frame.clip(0, 255).astype(np.uint8)
+
+        detector = rpicam_picamera2.MotionDetector()
+        now = 0.0
+        events = []
+
+        def run(seconds, make, scene=1):
+            nonlocal now
+            for step in range(int(seconds * 5)):
+                event = detector.update(make(step), scene, 50, 5, now)
+                if event is not None:
+                    events.append((event, round(now, 1)))
+                now += 0.2
+
+        run(10, lambda n: picture())
+        run(10, lambda n: picture(light=n))
+        run(5, lambda n: picture(light=90))
+        run(5, lambda n: picture(), scene=2)
+        self.assertEqual(events, [], "noise, changing light and new settings are not motion")
+        run(4, lambda n: picture(spot=n * 12))
+        self.assertEqual([event for event, _ in events], [True])
+        run(10, lambda n: picture())
+        self.assertEqual([event for event, _ in events], [True, False])
 
     def test_sizes_fit_the_camera(self):
         fit = rpicam_picamera2.fit_size

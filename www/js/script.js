@@ -277,17 +277,22 @@ function show_state(state) {
   var video = /video$/.test(state);
   var timelapse = /^tl_|^timelapse$/.test(state);
   halted = state == "halted" ? 1 : 0;
+  var motion = /md_/.test(state);
   var idle = !halted && !photo;
 
   setButtonState("image_button", !idle || timelapse, photo ? "Taking photo" : "Take photo", "im", photo);
-  setButtonState("video_button", !idle, video ? "Stop recording" : "Record video", video ? "ca 0" : "ca 1", video);
+  // Motion starts and stops its own videos.
+  setButtonState("video_button", !idle || motion, video ? "Stop recording" : "Record video", video ? "ca 0" : "ca 1", video);
   setButtonState("timelapse_button", !idle, timelapse ? "Stop timelapse" : "Start timelapse", timelapse ? "tl 0" : "tl 1", timelapse);
-  setButtonState("halt_button", photo || video || timelapse, halted ? "Start camera" : "Stop camera", halted ? "ru 1" : "ru 0", false);
+  setButtonState("md_button", !idle, motion ? "Stop detecting motion" : "Detect motion", motion ? "md 0" : "md 1", motion);
+  setButtonState("halt_button", photo || video || timelapse || motion, halted ? "Start camera" : "Stop camera", halted ? "ru 1" : "ru 0", false);
 
   if (halted) show_status("Camera off", "off");
+  else if (video && motion) show_status("Motion, recording", "busy");
   else if (video) show_status(timelapse ? "Recording and timelapse" : "Recording", "busy");
   else if (timelapse) show_status("Timelapse running", "busy");
   else if (photo) show_status("Taking photo", "busy");
+  else if (motion) show_status("Watching for motion", "good");
   else show_status("Live", "good");
 }
 

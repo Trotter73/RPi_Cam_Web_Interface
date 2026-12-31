@@ -80,4 +80,16 @@ The old camera software had features with no direct replacement, so their
 controls have been removed: image and colour effects, video stabilisation, raw
 layer, motion vectors, HDMI preview and the MMAL encoder settings.
 
-Annotation text, zoom and built-in motion detection don't work yet.
+Annotation text and zoom don't work yet.
+
+Motion detection
+----------------
+
+Press "Detect motion" on the web page. It carries on after a restart until you
+turn it off. Motion records a video that ends after 5 quiet seconds. Both that
+and the sensitivity are under Motion detection in the settings.
+
+The scheduler decides what motion does, using the Motion Start and Motion Stop
+commands on the Schedule page, so it must be running. Change Motion Start from
+`ca 1` to `im` to take a photo instead.
+Moving the camera with pan/tilt also counts as motion.
