@@ -2,8 +2,8 @@
 	//Local define of base diretory for routines here
 	define('LBASE_DIR',dirname(__FILE__));
 	//Global defines and utility functions
-	// version string 
-	define('APP_VERSION', 'v6.6.26');
+	// version string. The camera script and the installer use the same file.
+	define('APP_VERSION', 'v' . trim(file_get_contents(LBASE_DIR . '/version.txt')));
 
 	// name of this application
 	define('APP_NAME', 'RPi Cam Control');

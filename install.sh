@@ -199,5 +199,5 @@ if [ "$webport" != "80" ]; then
    port=":$webport"
 fi
 echo
-echo "Installed. The camera takes a few seconds to start."
+echo "Installed version $(cat www/version.txt). The camera takes a few seconds to start."
 echo "Web page: http://$(hostname -I | cut -d ' ' -f 1)$port$path/"

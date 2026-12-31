@@ -287,5 +287,16 @@ class Picamera2BackendTests(unittest.TestCase):
             self.assertEqual(state.camera.controls["AwbMode"], 0)
 
 
+class VersionTests(unittest.TestCase):
+    def test_the_readme_has_the_same_version(self):
+        root = MODULE_PATH.parents[1]
+        version = rpicam_picamera2.installed_version(root / "www")
+        self.assertRegex(version, r"^\d+\.\d+\.\d+(-beta)?$")
+        self.assertIn(f"\nVersion {version}\n", (root / "README.md").read_text())
+
+    def test_a_missing_version_is_not_a_problem(self):
+        self.assertEqual(rpicam_picamera2.installed_version(Path("/nonexistent")), "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

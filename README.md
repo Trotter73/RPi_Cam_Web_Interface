@@ -1,6 +1,8 @@
 RPi Cam Web Interface for Raspberry Pi OS Trixie
 ================================================
 
+Version 7.0.0-beta
+
 A web page for controlling a Raspberry Pi camera: live view, photos, video,
 timelapse, motion detection, a schedule, and optional pan/tilt.
 
@@ -8,7 +10,10 @@ This is a version of [RPi Cam Web Interface](https://github.com/silvanmelchior/R
 by Silvan Melchior, Bob Tidey and others, built on
 [redbuttegarden's Trixie version](https://github.com/redbuttegarden/RPi_Cam_Web_Interface).
 It uses Picamera2 in place of the old camera software, and needs Raspberry Pi OS
-Trixie (13) or later. For older systems, use the original.
+Trixie (13) or later. For older systems, use the original, which is version 6.
+
+The web page's title, the installer and the camera's log all show the version
+that is installed.
 
 Install
 -------

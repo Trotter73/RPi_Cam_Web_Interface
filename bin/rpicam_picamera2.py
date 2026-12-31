@@ -22,8 +22,6 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
 
-BACKEND_VERSION = "8"
-
 DEFAULT_CONFIG: Dict[str, str] = {
     "annotation": "%D/%M/%Y %h:%m:%s",
     "overlay": "off",
@@ -1438,6 +1436,13 @@ def configure_logging(log_path: Path) -> None:
     )
 
 
+def installed_version(web_folder: Path) -> str:
+    try:
+        return (web_folder / "version.txt").read_text().strip()
+    except OSError:
+        return "unknown"
+
+
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Picamera2 raspimjpeg compatibility backend")
     parser.add_argument("--config", default="/etc/raspimjpeg")
@@ -1453,7 +1458,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     user_config = Path(args.user_config or base_config["user_config"])
     config = load_config([Path(args.config), user_config])
     configure_logging(Path(config.get("log_file", DEFAULT_CONFIG["log_file"])))
-    logging.info("Picamera2 backend %s starting, pid %s, settings from %s", BACKEND_VERSION, os.getpid(), user_config)
+    version = installed_version(user_config.parent)
+    logging.info("Camera version %s starting, pid %s, settings from %s", version, os.getpid(), user_config)
     try:
         camera = build_camera_adapter(args.placeholder_camera, config.get("noir_tuning", ""))
     except Exception:
