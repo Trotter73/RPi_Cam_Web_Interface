@@ -98,7 +98,22 @@ controls have been removed: image and colour effects, video stabilisation, raw
 layer, motion vectors, HDMI preview and the MMAL encoder settings. nginx and lighttpd are no longer
 supported either.
 
-Annotation text and zoom don't work yet.
+Zoom doesn't work yet.
+
+Text overlay
+------------
+
+Under Text overlay you can add a line of text to photos and videos, and to the
+live view as well. These are replaced in the text:
+
+| Code | Becomes | Code | Becomes |
+|------|---------|------|---------|
+| `%D` | Day | `%h` | Hour |
+| `%M` | Month | `%m` | Minute |
+| `%Y` | Year | `%s` | Second |
+
+The text becomes part of the photo or video and can't be removed afterwards.
+Motion detection ignores that part of the picture when it is on the live view.
 
 Motion detection
 ----------------

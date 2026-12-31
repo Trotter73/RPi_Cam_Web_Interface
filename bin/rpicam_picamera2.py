@@ -22,10 +22,13 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
 
-BACKEND_VERSION = "7"
+BACKEND_VERSION = "8"
 
 DEFAULT_CONFIG: Dict[str, str] = {
-    "annotation": "RPi Cam %Y.%M.%D_%h:%m:%s",
+    "annotation": "%D/%M/%Y %h:%m:%s",
+    "overlay": "off",
+    "overlay_size": "medium",
+    "overlay_position": "bottom",
     "brightness": "50",
     "contrast": "0",
     "saturation": "0",
@@ -76,7 +79,6 @@ DEFAULT_CONFIG: Dict[str, str] = {
 }
 
 CONFIG_COMMANDS = {
-    "an": "annotation",
     "br": "brightness",
     "co": "contrast",
     "sa": "saturation",
@@ -161,6 +163,16 @@ PREVIEW_FPS_WHILE_RECORDING = 5
 
 # The hardware H.264 encoder in the Pi Zero to Pi 4 stops at this size.
 MAX_VIDEO_SIZE = (1920, 1080)
+
+# Height of the overlay text as a share of the picture.
+OVERLAY_SIZES = {"small": 0.03, "medium": 0.045, "large": 0.065}
+
+# These change the overlay, without touching the camera controls.
+OVERLAY_COMMANDS = {
+    "ov": ("overlay", {"off", "saved", "all"}),
+    "os": ("overlay_size", set(OVERLAY_SIZES)),
+    "op": ("overlay_position", {"top", "bottom"}),
+}
 
 # Motion detection looks at the live view this often, using about this many
 # points across.
@@ -383,6 +395,102 @@ class PreviewFile(io.BufferedIOBase):
         return len(frame)
 
 
+class Overlay:
+    """Draws a line of text, such as the date and time, straight onto camera pictures."""
+
+    BACKGROUND = 24
+    TEXT = 235
+
+    def __init__(self, text: str, size: str, position: str) -> None:
+        self.text = text
+        self.scale = OVERLAY_SIZES.get(size, OVERLAY_SIZES["medium"])
+        self.top = position == "top"
+        self._second = 0
+        self._line = ""
+        self._strips: Dict[tuple[int, int], tuple] = {}
+
+    def height(self, picture_height: int) -> int:
+        """Height of the strip with its background."""
+        return max(12, int(picture_height * self.scale)) * 3 // 2 // 2 * 2
+
+    def _strip(self, width: int, height: int):
+        """The text as a grey picture that fits this size, drawn again only when it changes."""
+        import numpy as np
+        from PIL import Image, ImageDraw, ImageFont
+
+        second = int(time.time())
+        if second != self._second:
+            self._second = second
+            line = apply_date_tokens(self.text)
+            if line != self._line:
+                self._line = line
+                self._strips.clear()
+        if (width, height) not in self._strips:
+            strip_height = self.height(height)
+            pad = strip_height // 4
+            size = strip_height * 2 // 3
+            while True:
+                try:
+                    font = ImageFont.truetype("DejaVuSans.ttf", size)
+                except OSError:
+                    font = ImageFont.load_default(size)
+                text_width = int(font.getlength(self._line)) + 1
+                if text_width + 2 * pad <= width or size <= 8:
+                    break
+                # Too long for the picture, so make it smaller.
+                size = max(8, min(size - 1, size * (width - 2 * pad) // text_width))
+            strip_width = min(width, text_width + 2 * pad + 1) // 2 * 2
+            image = Image.new("L", (strip_width, strip_height), self.BACKGROUND)
+            ImageDraw.Draw(image).text((pad, strip_height // 2), self._line, fill=self.TEXT, font=font, anchor="lm")
+            grey = np.asarray(image)
+            # The same as whole pixels of red, green, blue and alpha, which are much
+            # quicker to copy than separate colours.
+            pixels = np.repeat(grey[:, :, None], 4, axis=2).view(np.uint32)[:, :, 0]
+            self._strips[width, height] = grey, pixels
+        return self._strips[width, height]
+
+    @staticmethod
+    def _as_seen(plane, turn: tuple[int, bool, bool]):
+        """The same memory, the way round it will be seen after flipping and turning."""
+        import numpy as np
+
+        rotation, hflip, vflip = turn
+        if hflip:
+            plane = plane[:, ::-1]
+        if vflip:
+            plane = plane[::-1]
+        return np.rot90(plane, -(rotation // 90)) if rotation else plane
+
+    def _rows(self, length: int, strip_length: int) -> slice:
+        return slice(0, strip_length) if self.top else slice(length - strip_length, length)
+
+    def draw(self, array, stream: Dict[str, object], turn: tuple[int, bool, bool]) -> None:
+        width, height = stream["size"]
+        if stream["format"] == "YUV420":
+            stride = array.shape[1]
+            planes = [self._as_seen(array[:height, :width], turn)]
+            # The colours follow, at half the size and two rows to each row of the array.
+            colours = array.reshape(array.shape[0] * 2, stride // 2)
+            half = height // 2
+            for start in (2 * height, 2 * height + half):
+                planes.append(self._as_seen(colours[start : start + half, : width // 2], turn))
+        else:
+            planes = [self._as_seen(array[:height, :width].view("uint32")[:, :, 0], turn)]
+        seen_height, seen_width = planes[0].shape
+        grey, pixels = self._strip(seen_width, seen_height)
+        rows, columns = grey.shape
+        planes[0][self._rows(seen_height, rows), :columns] = grey if len(planes) > 1 else pixels
+        for plane in planes[1:]:
+            plane[self._rows(seen_height // 2, rows // 2), : columns // 2] = 128
+
+    def hide(self, frame, turn: tuple[int, bool, bool], step: int, size: tuple[int, int]) -> None:
+        """Blank the overlay's rows in a motion picture, so the clock isn't motion."""
+        seen_height = size[0] if turn[0] in {90, 270} else size[1]
+        view = self._as_seen(frame, turn)
+        rows = min(view.shape[0], self.height(seen_height) // step + 2)
+        view[self._rows(view.shape[0], rows)] = 0
+
+
 class CameraAdapter:
     def start(self) -> None:
         raise NotImplementedError
@@ -419,6 +527,10 @@ class CameraAdapter:
     def set_orientation(self, rotation: int, hflip: bool, vflip: bool) -> None:
         raise NotImplementedError
 
+    def set_overlay(self, mode: str, text: str, size: str, position: str) -> None:
+        """Draw text on "saved" photos and videos, on "all" pictures, or "off"."""
+        raise NotImplementedError
+
     def motion_frame(self) -> Optional[tuple]:
         """A small grey picture and a value that changes with the scene settings."""
         raise NotImplementedError
@@ -451,6 +563,11 @@ class Picamera2Adapter(CameraAdapter):
         self._preview_file: Optional[PreviewFile] = None
         self._preview_settings = (512, 50, 1)
         self._preview_stream = "main"
+        self._overlay: Optional[Overlay] = None
+        self._overlay_live = False
+        self._overlay_failed = False
+        # Streams to draw on, with how each will be turned before it is seen.
+        self._overlay_targets: List[tuple] = []
 
     def _load_tuning(self, name: str) -> Optional[Dict[str, object]]:
         if not name:
@@ -495,6 +612,7 @@ class Picamera2Adapter(CameraAdapter):
         encoder = self._mjpeg_encoder_cls(bitrate=bitrate)
         encoder.frame_skip_count = max(1, round(fps / wanted_fps)) * divider
         self._preview_file.set_orientation(exif_orientation(self._software_rotation, *self._software_flips))
+        self._choose_overlay_targets("preview" if stream == "main" else "video")
         self.picam2.start_encoder(encoder, self._file_output_cls(self._preview_file), name=stream)
         self.picam2.start()
         self._preview_stream = stream
@@ -506,6 +624,46 @@ class Picamera2Adapter(CameraAdapter):
             self.picam2.stop()
         if self.picam2.encoders:
             self.picam2.stop_encoder()
+
+    def set_overlay(self, mode: str, text: str, size: str, position: str) -> None:
+        with self._lock:
+            wanted = mode in {"saved", "all"} and text.strip()
+            self._overlay = Overlay(text.strip(), size, position) if wanted else None
+            self._overlay_live = mode == "all"
+            self._overlay_failed = False
+            self._scene += 1
+            if self.picam2.started:
+                self._choose_overlay_targets("video" if self.recording else "preview")
+
+    def _choose_overlay_targets(self, kind: str) -> None:
+        targets = []
+        photo_turn = (self._software_rotation, *self._software_flips)
+        if self._overlay:
+            if kind == "still":
+                targets.append(("main", photo_turn))
+            elif kind == "video":
+                # Videos are only ever turned, by the player.
+                targets.append(("main", (self._software_rotation, False, False)))
+            if self._overlay_live and kind != "still":
+                targets.append(("lores" if kind == "video" else "main", photo_turn))
+        self._overlay_targets = targets
+        # With nothing to draw, there is nothing to do for each picture.
+        self.picam2.pre_callback = self._draw_overlay if targets else None
+
+    def _draw_overlay(self, request) -> None:
+        overlay = self._overlay
+        if overlay is None:
+            return
+        try:
+            for stream, turn in self._overlay_targets:
+                if request.config.get(stream):
+                    with self._mapped_array_cls(request, stream) as mapped:
+                        overlay.draw(mapped.array, request.config[stream], turn)
+        except Exception:
+            # An error here would otherwise stop the camera.
+            if not self._overlay_failed:
+                logging.exception("Could not draw the text overlay")
+            self._overlay_failed = True
 
     def motion_frame(self) -> Optional[tuple]:
         with self._lock:
@@ -520,6 +678,9 @@ class Picamera2Adapter(CameraAdapter):
                     frame = mapped.array[:height:step, :width:step].copy()
             finally:
                 request.release()
+            if self._overlay and self._overlay_live:
+                turn = (self._software_rotation, *self._software_flips)
+                self._overlay.hide(frame, turn, step, (width, height))
             return frame, self._scene
 
     def describe(self) -> Dict[str, object]:
@@ -619,6 +780,7 @@ class Picamera2Adapter(CameraAdapter):
                     )
                     self.picam2.configure(config)
                     self._check_flips()
+                    self._choose_overlay_targets("still")
                     self.picam2.start()
                     self.picam2.capture_file(str(path))
                     return
@@ -738,6 +900,9 @@ class PillowPlaceholderAdapter(CameraAdapter):
     def set_orientation(self, rotation: int, hflip: bool, vflip: bool) -> None:
         pass
 
+    def set_overlay(self, mode: str, text: str, size: str, position: str) -> None:
+        pass
+
     def motion_frame(self) -> Optional[tuple]:
         return None
 
@@ -833,6 +998,7 @@ class BackendState:
             self.update_controls()
             self.motion = parse_bool(self.config.get("motion_detection", "false"))
             self.update_preview()
+            self.update_overlay()
             self.camera.start()
             self.running = True
             self.write_status()
@@ -941,6 +1107,14 @@ class BackendState:
         controls["ExposureTime"] = max(0, safe_int(self.config.get("shutter_speed", "0"), 0))
         controls["AnalogueGain"] = max(0, safe_int(self.config.get("iso", "0"), 0)) / 100.0
         self.camera.set_controls(controls)
+
+    def update_overlay(self) -> None:
+        self.camera.set_overlay(
+            self.config.get("overlay", "off"),
+            self.config.get("annotation", ""),
+            self.config.get("overlay_size", "medium"),
+            self.config.get("overlay_position", "bottom"),
+        )
 
     def update_preview(self) -> None:
         self.camera.set_preview(
@@ -1082,6 +1256,13 @@ class BackendState:
         command = command.strip()
         if not command:
             return
+        if command == "an" or command.startswith("an "):
+            # Free text, which may have quotes in it.
+            logging.info("Command: %s", command)
+            self.config["annotation"] = command[3:].strip()
+            self.update_overlay()
+            self.save_config()
+            return
         parts = shlex.split(command)
         if not parts:
             return
@@ -1154,6 +1335,15 @@ class BackendState:
             self.update_orientation()
             self.update_controls()
             self.update_preview()
+            self.update_overlay()
+        elif code in OVERLAY_COMMANDS and args:
+            key, allowed = OVERLAY_COMMANDS[code]
+            if args[0] in allowed:
+                self.config[key] = args[0]
+                self.update_overlay()
+                self.save_config()
+            else:
+                logging.warning("Unknown setting: %s", command)
         elif code == "ni" and args:
             self.set_noir(args[0] == "1")
         elif code == "sc":

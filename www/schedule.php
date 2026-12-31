@@ -415,6 +415,10 @@ function cmdHelp() {
              echo "<tr><td>ss</td><td>number</td><td>set shutter speed in microseconds (default: 0=auto)</td></tr>";
              echo "<tr><td>ds</td><td>number</td><td>set motion sensitivity (range: [1;100]; default: 50)</td></tr>";
              echo "<tr><td>dq</td><td>number</td><td>set how many seconds without motion end a recording (default: 5)</td></tr>";
+             echo "<tr><td>ov</td><td>keyword</td><td>show the text overlay (range: [off/saved/all]; default: off)</td></tr>";
+             echo "<tr><td>an</td><td>text</td><td>set the overlay text</td></tr>";
+             echo "<tr><td>os</td><td>keyword</td><td>set overlay size (range: [small/medium/large]; default: medium)</td></tr>";
+             echo "<tr><td>op</td><td>keyword</td><td>set overlay position (range: [top/bottom]; default: bottom)</td></tr>";
              echo "<tr><td>rs</td><td>1</td><td>Reset user config to default</td></tr>";
              echo "<tr><td>ru</td><td>0/1</td><td>0/1 halt/restart RaspiMJPEG and release camera</td></tr>";
              echo "<tr><td>sc</td><td>1</td><td>Rescan for video and image indexes</td></tr>";

@@ -344,7 +344,7 @@ else {
 }
 
 function encodeCmd(s) {
-   return s.replace(/&/g,"%26").replace(/#/g,"%23").replace(/\+/g,"%2B");
+   return encodeURIComponent(s);
 }
 
 // Wait for each command to finish: starting another on the same request cancels it.

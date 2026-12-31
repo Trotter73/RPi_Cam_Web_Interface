@@ -47,6 +47,9 @@ class FakeCamera(rpicam_picamera2.CameraAdapter):
     def motion_frame(self):
         return None
 
+    def set_overlay(self, mode, text, size, position):
+        self.overlay = (mode, text, size, position)
+
     def set_orientation(self, rotation, hflip, vflip):
         self.orientation = (rotation, hflip, vflip)
 
@@ -228,6 +231,43 @@ class Picamera2BackendTests(unittest.TestCase):
             saved = rpicam_picamera2.read_config_file(state.user_config_file)
             self.assertEqual(saved, {**saved, "noir_tuning": "fake_noir.json"})
             self.assertNotIn("brightness", saved)
+
+    def test_overlay_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.make_state(tmp)
+            state.handle_command("an Martin's \"shed\" & 50% %D")
+            state.handle_command("ov all")
+            state.handle_command("os huge")
+            state.handle_command("op top")
+            self.assertEqual(state.camera.overlay, ("all", "Martin's \"shed\" & 50% %D", "medium", "top"))
+            saved = rpicam_picamera2.read_config_file(state.user_config_file)
+            self.assertEqual(saved["annotation"], "Martin's \"shed\" & 50% %D")
+            state.handle_command("rs 1")
+            self.assertEqual(state.camera.overlay[0], "off")
+
+    def test_overlay_reads_the_same_whichever_way_the_picture_is_turned(self):
+        import numpy as np
+
+        overlay = rpicam_picamera2.Overlay("Garden", "large", "bottom")
+        for rotation in (0, 90, 270):
+            width, height = (320, 256) if rotation == 0 else (256, 320)
+            seen = []
+            for hflip in (False, True):
+                for vflip in (False, True):
+                    turn = (rotation, hflip, vflip)
+                    rgb = np.full((height, width + 16, 4), 100, np.uint8)
+                    yuv = np.full((height * 3 // 2, width + 64), 100, np.uint8)
+                    overlay.draw(rgb, {"size": (width, height), "format": "XBGR8888"}, turn)
+                    overlay.draw(yuv, {"size": (width, height), "format": "YUV420"}, turn)
+                    seen.append(overlay._as_seen(rgb[:, :width, 0], turn))
+                    seen.append(overlay._as_seen(yuv[:height, :width], turn))
+                    # Nothing is written into the padding.
+                    self.assertTrue((rgb[:, width:] == 100).all() and (yuv[:height, width:] == 100).all())
+            for picture in seen[1:]:
+                self.assertTrue((picture == seen[0]).all())
+            self.assertEqual(seen[0].shape, (256, 320))
+            self.assertTrue((seen[0][:200] == 100).all())
+            self.assertEqual(seen[0][-1, 0], overlay.BACKGROUND)
 
     def test_sizes_fit_the_camera(self):
         fit = rpicam_picamera2.fit_size

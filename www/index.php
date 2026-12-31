@@ -317,6 +317,18 @@
                   ?>
                </details>
                <details class="card">
+                  <summary>Text overlay</summary>
+                  <?php
+                     selectRow('Show on', 'ov', 'overlay', array('Off' => 'off', 'Photos and videos' => 'saved', 'Live view as well' => 'all'));
+                  ?>
+                  <div class="row wide"><label class="label" for="annotation">Text<small>%D/%M/%Y is the date and %h:%m:%s the time</small></label>
+                     <span class="field"><input type="text" id="annotation" maxlength="120" value="<?php echo htmlspecialchars(configValue('annotation', '%D/%M/%Y %h:%m:%s')); ?>" onchange="send_cmd('an ' + this.value)"></span></div>
+                  <?php
+                     selectRow('Size', 'os', 'overlay_size', array('Small' => 'small', 'Medium' => 'medium', 'Large' => 'large'));
+                     selectRow('Position', 'op', 'overlay_position', array('Bottom' => 'bottom', 'Top' => 'top'));
+                  ?>
+               </details>
+               <details class="card">
                   <summary>Photos and video</summary>
                   <?php
                      row('<label for="photo_size">Photo size</label>', '<select id="photo_size" onchange="set_size(this, \'image\')">' . photoSizes($camera) . '</select>');
