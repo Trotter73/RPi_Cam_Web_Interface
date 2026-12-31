@@ -186,7 +186,7 @@
       $pars = array(
          SCHEDULE_FIFOIN => BASE_DIR.'/FIFO1',
          SCHEDULE_FIFOOUT => BASE_DIR.'/FIFO',
-         SCHEDULE_CMDPOLL => '0.03',
+         SCHEDULE_CMDPOLL => '0.2',
          SCHEDULE_MODEPOLL => '10',
          SCHEDULE_MANAGEMENTINTERVAL => '3600',
          SCHEDULE_MANAGEMENTCOMMAND => '',

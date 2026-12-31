@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import os
@@ -18,10 +19,10 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 
-BACKEND_VERSION = "4"
+BACKEND_VERSION = "5"
 
 DEFAULT_CONFIG: Dict[str, str] = {
     "annotation": "RPi Cam %Y.%M.%D_%h:%m:%s",
@@ -152,15 +153,18 @@ METERING_MODES = {
     "matrix": 2,
 }
 
-# Picamera2's default preview frame duration limits, in microseconds.
-PREVIEW_FRAME_LIMITS = (100, 83333)
+# Pictures per second in the live view. Everything the Pi does for each picture
+# adds up on a Pi Zero, so the camera runs no faster than this needs.
+PREVIEW_FPS = 10
+PREVIEW_FPS_WHILE_RECORDING = 5
 
 # The hardware H.264 encoder in the Pi Zero to Pi 4 stops at this size.
 MAX_VIDEO_SIZE = (1920, 1080)
 
-# Motion detection compares small pictures of this width, this far apart.
-MOTION_WIDTH = 320
+# Motion detection looks at the live view this often, using about this many
+# points across.
 MOTION_SECONDS = 0.2
+MOTION_POINTS = 170
 
 
 def parse_bool(value: str) -> bool:
@@ -274,10 +278,10 @@ def ffmpeg_remux_command(fps: int, input_file: Path, output_file: Path, rotation
 class MotionDetector:
     """Spots movement by comparing small grey pictures with a slowly updated one.
 
-    Each picture is averaged into 8 x 8 pixel cells, which hides sensor noise.
+    Each picture is averaged into 5 x 5 point cells, which hides sensor noise.
     """
 
-    CELL = 8
+    CELL = 5
     LEARN_SECONDS = 2.0
     FRAMES_TO_START = 2
 
@@ -300,7 +304,10 @@ class MotionDetector:
 
         rows, columns = (length // self.CELL for length in frame.shape)
         cells = frame[: rows * self.CELL, : columns * self.CELL]
-        cells = cells.reshape(rows, self.CELL, columns, self.CELL).mean(axis=(1, 3), dtype=np.float32)
+        # Whole-number sums, one direction at a time, are the quickest on a Pi Zero.
+        cells = cells.reshape(rows, self.CELL, -1).sum(axis=1, dtype=np.uint16)
+        cells = cells.reshape(rows, columns, self.CELL).sum(axis=2, dtype=np.uint16)
+        cells = cells.astype(np.float32) / (self.CELL * self.CELL)
         if self.background is None or scene != self.scene or cells.shape != self.background.shape:
             self.background = cells
             self.scene = scene
@@ -336,6 +343,45 @@ class MotionDetector:
         return None
 
 
+def exif_orientation(rotation: int, hflip: bool, vflip: bool) -> int:
+    """The EXIF number for flipping and then turning clockwise by rotation."""
+    if vflip:
+        # A vertical flip is a horizontal one turned by 180 degrees.
+        rotation, hflip = rotation + 180, not hflip
+    return {False: (1, 6, 3, 8), True: (2, 7, 4, 5)}[hflip][rotation % 360 // 90]
+
+
+class PreviewFile(io.BufferedIOBase):
+    """Saves each live-view JPEG from the encoder over the last one."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.tmp = path.with_name(f".{path.stem}.tmp{path.suffix}")
+        self.header = b""
+
+    def set_orientation(self, orientation: int) -> None:
+        # Browsers turn the picture themselves when it carries an EXIF orientation,
+        # which costs the Pi nothing.
+        self.header = b""
+        if orientation != 1:
+            tiff = b"MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01"
+            tiff += bytes([0, orientation, 0, 0]) + b"\x00\x00\x00\x00"
+            exif = b"Exif\x00\x00" + tiff
+            self.header = b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, frame) -> int:
+        with open(self.tmp, "wb", buffering=0) as output:
+            if self.header:
+                output.write(b"\xff\xd8" + self.header + frame[2:])
+            else:
+                output.write(frame)
+        os.replace(self.tmp, self.path)
+        return len(frame)
+
+
 class CameraAdapter:
     def start(self) -> None:
         raise NotImplementedError
@@ -343,7 +389,8 @@ class CameraAdapter:
     def stop(self) -> None:
         raise NotImplementedError
 
-    def capture_jpeg(self, path: Path, size: Optional[tuple[int, int]] = None, quality: int = 85) -> None:
+    def set_preview(self, path: Path, width: int, quality: int, divider: int) -> None:
+        """Where and how to keep saving the live view."""
         raise NotImplementedError
 
     def capture_still(self, path: Path, width: int, height: int, quality: int) -> None:
@@ -365,10 +412,6 @@ class CameraAdapter:
     def set_orientation(self, rotation: int, hflip: bool, vflip: bool) -> None:
         raise NotImplementedError
 
-    def set_motion(self, enabled: bool) -> None:
-        """Turn the small extra pictures for motion detection on or off."""
-        raise NotImplementedError
-
     def motion_frame(self) -> Optional[tuple]:
         """A small grey picture and a value that changes with the scene settings."""
         raise NotImplementedError
@@ -377,13 +420,15 @@ class CameraAdapter:
 class Picamera2Adapter(CameraAdapter):
     def __init__(self) -> None:
         from libcamera import Transform
-        from picamera2 import Picamera2
-        from picamera2.encoders import H264Encoder
+        from picamera2 import MappedArray, Picamera2
+        from picamera2.encoders import H264Encoder, MJPEGEncoder
         from picamera2.outputs import FileOutput
 
         self._transform_cls = Transform
         self._picamera2_cls = Picamera2
+        self._mapped_array_cls = MappedArray
         self._h264_encoder_cls = H264Encoder
+        self._mjpeg_encoder_cls = MJPEGEncoder
         self._file_output_cls = FileOutput
         self.picam2 = Picamera2()
         self.recording = False
@@ -394,37 +439,64 @@ class Picamera2Adapter(CameraAdapter):
         self._software_rotation = 0
         self._software_flips = (False, False)
         self._last_orientation = ""
-        self._motion = False
         self._scene = 0
         self._started_at = 0.0
+        self._preview_file: Optional[PreviewFile] = None
+        self._preview_settings = (512, 50, 1)
+        self._preview_stream = "main"
 
-    def _motion_stream(self, size: tuple[int, int]) -> Dict[str, object]:
-        """Extra settings for a configuration when motion detection is on."""
+    def set_preview(self, path: Path, width: int, quality: int, divider: int) -> None:
+        settings = (max(128, min(1024, width)), max(1, min(100, quality)), max(1, divider))
+        with self._lock:
+            unchanged = self._preview_file is not None and settings == self._preview_settings
+            if self._preview_file is None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self._preview_file = PreviewFile(path)
+            self._preview_settings = settings
+            if not unchanged and self.picam2.started and not self.recording:
+                self._configure_preview()
+
+    def _preview_size(self, shape: tuple[int, int]) -> tuple[int, int]:
+        # The JPEG encoder works in blocks of 16, and the camera in rows of 32.
+        width = min(self._preview_settings[0], shape[0]) // 32 * 32
+        return width, max(16, round(width * shape[1] / shape[0] / 16) * 16)
+
+    def _start_with_preview(self, stream: str, fps: int, wanted_fps: int) -> None:
+        """Start the camera, with its hardware making the live-view JPEGs."""
+        _, quality, divider = self._preview_settings
+        size = self.picam2.camera_config[stream]["size"]
+        # The encoder takes bits per second, and counts on 30 pictures a second.
+        bits_per_pixel = 0.15 + 0.9 * quality / 100.0
+        bitrate = min(25000000, int(size[0] * size[1] * bits_per_pixel * 30))
+        encoder = self._mjpeg_encoder_cls(bitrate=bitrate)
+        encoder.frame_skip_count = max(1, round(fps / wanted_fps)) * divider
+        self._preview_file.set_orientation(exif_orientation(self._software_rotation, *self._software_flips))
+        self.picam2.start_encoder(encoder, self._file_output_cls(self._preview_file), name=stream)
+        self.picam2.start()
+        self._preview_stream = stream
         self._scene += 1
         self._started_at = time.monotonic()
-        if not self._motion:
-            return {}
-        return {"lores": {"size": fit_size(*size, (MOTION_WIDTH, MOTION_WIDTH)), "format": "YUV420"}}
 
-    def set_motion(self, enabled: bool) -> None:
-        with self._lock:
-            if enabled == self._motion:
-                return
-            self._motion = enabled
-            # When recording, this waits for the end.
-            if self.picam2.started and not self.recording:
-                self._configure_preview()
+    def _stop_all(self) -> None:
+        if self.picam2.started:
+            self.picam2.stop()
+        if self.picam2.encoders:
+            self.picam2.stop_encoder()
 
     def motion_frame(self) -> Optional[tuple]:
         with self._lock:
             if not self.picam2.started or time.monotonic() - self._started_at < 0.5:
                 return None
-            lores = self.picam2.camera_config.get("lores")
-            if not lores:
-                return None
-            width, height = lores["size"]
-            # The grey part of a YUV picture comes first. Rows can have padding.
-            return self.picam2.capture_array("lores")[:height, :width], self._scene
+            request = self.picam2.capture_request()
+            try:
+                width, height = self.picam2.camera_config[self._preview_stream]["size"]
+                step = max(1, width // MOTION_POINTS)
+                with self._mapped_array_cls(request, self._preview_stream, write=False) as mapped:
+                    # The grey part of a YUV picture comes first. Rows can have padding.
+                    frame = mapped.array[:height:step, :width:step].copy()
+            finally:
+                request.release()
+            return frame, self._scene
 
     def describe(self) -> Dict[str, object]:
         width, height = self.picam2.sensor_resolution
@@ -463,23 +535,22 @@ class Picamera2Adapter(CameraAdapter):
     def _preview_controls(self) -> Dict[str, object]:
         controls = self._supported_controls()
         shutter = int(controls.get("ExposureTime", 0))
-        shortest, longest = PREVIEW_FRAME_LIMITS
+        interval = 1000000 // PREVIEW_FPS
         if "FrameDurationLimits" in self.picam2.camera_controls:
-            controls["FrameDurationLimits"] = (shortest, max(longest, shutter))
+            controls["FrameDurationLimits"] = (interval, max(interval, shutter))
         return controls
 
     def _configure_preview(self) -> None:
-        if self.picam2.started:
-            self.picam2.stop()
+        self._stop_all()
         # configure() clears earlier controls, so they are passed in every time.
         config = self.picam2.create_preview_configuration(
+            main={"size": self._preview_size((1024, 768)), "format": "YUV420"},
             transform=self._transform(),
             controls=self._preview_controls(),
-            **self._motion_stream((640, 480)),
         )
         self.picam2.configure(config)
         self._check_flips()
-        self.picam2.start()
+        self._start_with_preview("main", PREVIEW_FPS, PREVIEW_FPS)
 
     def start(self) -> None:
         with self._lock:
@@ -488,23 +559,8 @@ class Picamera2Adapter(CameraAdapter):
 
     def stop(self) -> None:
         with self._lock:
-            if self.recording:
-                self.stop_recording()
-            if self.picam2.started:
-                self.picam2.stop()
-
-    def capture_jpeg(self, path: Path, size: Optional[tuple[int, int]] = None, quality: int = 85) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with self._lock:
-            if not self.picam2.started:
-                raise RuntimeError("Camera is not running")
-            self.picam2.capture_file(str(path))
-            rotation = self._software_rotation
-            hflip, vflip = self._software_flips
-        if rotation or hflip or vflip:
-            turn_jpeg(path, rotation, hflip, vflip)
-        if size:
-            resize_jpeg(path, path, size, quality)
+            self.recording = False
+            self._stop_all()
 
     def capture_still(self, path: Path, width: int, height: int, quality: int) -> None:
         """Take a photo at up to the camera's full size, pausing the preview."""
@@ -527,7 +583,7 @@ class Picamera2Adapter(CameraAdapter):
             turn_jpeg(path, rotation, hflip, vflip, quality)
 
     def _capture_full_size(self, path: Path, size: tuple[int, int]) -> None:
-        self.picam2.stop()
+        self._stop_all()
         try:
             while True:
                 try:
@@ -562,25 +618,24 @@ class Picamera2Adapter(CameraAdapter):
                 return
             limits = self.describe()
             width, height = fit_size(width, height, (limits["video_width"], limits["video_height"]))
-            if self.picam2.started:
-                self.picam2.stop()
+            self._stop_all()
             config = self.picam2.create_video_configuration(
                 main={"size": (width, height)},
+                lores={"size": self._preview_size((width, height)), "format": "YUV420"},
                 transform=self._transform(),
                 controls={**self._supported_controls(), "FrameRate": fps},
-                **self._motion_stream((width, height)),
             )
             self.picam2.configure(config)
             self._check_flips()
             encoder = self._h264_encoder_cls(bitrate=bitrate)
             output = self._file_output_cls(str(path))
-            self.picam2.start_recording(encoder, output)
+            self.picam2.start_encoder(encoder, output, name="main")
+            self._start_with_preview("lores", fps, PREVIEW_FPS_WHILE_RECORDING)
             self.recording = True
 
     def stop_recording(self) -> None:
         with self._lock:
             if self.recording:
-                self.picam2.stop_recording()
                 self.recording = False
                 self._configure_preview()
 
@@ -598,9 +653,10 @@ class Picamera2Adapter(CameraAdapter):
             # The camera can flip, and so turn by 180 degrees, but not by 90 or 270.
             half_turn = rotation == 180
             flips = (hflip != half_turn, vflip != half_turn)
-            self._software_rotation = rotation if rotation in {90, 270} else 0
-            if flips == self._flips:
+            turn = rotation if rotation in {90, 270} else 0
+            if flips == self._flips and turn == self._software_rotation:
                 return
+            self._software_rotation = turn
             self._flips = flips
             # A flip needs a camera restart. When recording, it waits for the end.
             if self.picam2.started and not self.recording:
@@ -619,18 +675,18 @@ class PillowPlaceholderAdapter(CameraAdapter):
     def stop(self) -> None:
         self.recording_path = None
 
-    def capture_jpeg(self, path: Path, size: Optional[tuple[int, int]] = None, quality: int = 85) -> None:
+    def set_preview(self, path: Path, width: int, quality: int, divider: int) -> None:
+        self.capture_still(path, width, width * 3 // 4, quality)
+
+    def capture_still(self, path: Path, width: int, height: int, quality: int) -> None:
         from PIL import Image, ImageDraw
 
-        width, height = size or (640, 480)
+        width, height = fit_size(width, height, (2592, 1944))
         path.parent.mkdir(parents=True, exist_ok=True)
         image = Image.new("RGB", (width, height), (32, 48, 64))
         draw = ImageDraw.Draw(image)
         draw.text((12, 12), datetime.now().strftime("%Y-%m-%d %H:%M:%S"), fill=(240, 240, 240))
         image.save(path, "JPEG", quality=quality)
-
-    def capture_still(self, path: Path, width: int, height: int, quality: int) -> None:
-        self.capture_jpeg(path, fit_size(width, height, (2592, 1944)), quality)
 
     def describe(self) -> Dict[str, object]:
         return {"model": "placeholder", "width": 2592, "height": 1944, "video_width": 1920, "video_height": 1080}
@@ -649,9 +705,6 @@ class PillowPlaceholderAdapter(CameraAdapter):
         pass
 
     def set_orientation(self, rotation: int, hflip: bool, vflip: bool) -> None:
-        pass
-
-    def set_motion(self, enabled: bool) -> None:
         pass
 
     def motion_frame(self) -> Optional[tuple]:
@@ -678,21 +731,11 @@ def turn_jpeg(path: Path, rotation: int, hflip: bool, vflip: bool, quality: int 
 
 
 def resize_jpeg(source: Path, destination: Path, size: tuple[int, int], quality: int = 85) -> None:
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     with Image.open(source) as image:
         image.thumbnail(size)
-        image.convert("RGB").save(destination, "JPEG", quality=quality)
-
-
-def atomic_capture(
-    capture: Callable[[Path], None],
-    destination: Path,
-) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    tmp = destination.with_name(f".{destination.stem}.tmp{destination.suffix}")
-    capture(tmp)
-    tmp.replace(destination)
+        ImageOps.exif_transpose(image).convert("RGB").save(destination, "JPEG", quality=quality)
 
 
 @dataclass
@@ -758,7 +801,7 @@ class BackendState:
             self.update_orientation()
             self.update_controls()
             self.motion = parse_bool(self.config.get("motion_detection", "false"))
-            self.camera.set_motion(self.motion)
+            self.update_preview()
             self.camera.start()
             self.running = True
             self.write_status()
@@ -785,8 +828,6 @@ class BackendState:
         self.config["motion_detection"] = "true" if enabled else "false"
         with self.lock:
             self.motion = enabled
-            if self.running:
-                self.camera.set_motion(enabled)
             self.write_status()
         if not enabled:
             self.reset_motion()
@@ -870,14 +911,12 @@ class BackendState:
         controls["AnalogueGain"] = max(0, safe_int(self.config.get("iso", "0"), 0)) / 100.0
         self.camera.set_controls(controls)
 
-    def capture_preview(self) -> None:
-        if not self.running or self.video:
-            return
-        width = safe_int(self.config.get("width", "512"), 512)
-        quality = safe_int(self.config.get("quality", "50"), 50)
-        atomic_capture(
-            lambda tmp: self.camera.capture_jpeg(tmp, size=(width, width), quality=max(5, min(95, quality))),
+    def update_preview(self) -> None:
+        self.camera.set_preview(
             self.preview_file,
+            safe_int(self.config.get("width", "512"), 512),
+            safe_int(self.config.get("quality", "50"), 50),
+            safe_int(self.config.get("divider", "1"), 1),
         )
 
     def capture_image(self) -> Path:
@@ -890,7 +929,6 @@ class BackendState:
             destination = expand_path(self.config["image_path"], index)
             self.take_photo(destination)
             make_thumbnail(destination, "i", index)
-            self.capture_preview()
             return destination
         finally:
             with self.lock:
@@ -1052,6 +1090,7 @@ class BackendState:
             self.save_config()
         elif code == "pv" and len(args) >= 3:
             self.config.update({"quality": args[0], "width": args[1], "divider": args[2]})
+            self.update_preview()
             self.save_config()
         elif code == "ro" and args:
             self.config["rotation"] = args[0]
@@ -1078,6 +1117,7 @@ class BackendState:
             self.set_motion(parse_bool(self.config.get("motion_detection", "false")))
             self.update_orientation()
             self.update_controls()
+            self.update_preview()
         elif code == "sc":
             logging.info("Rescan command accepted")
         elif code == "sy":
@@ -1110,17 +1150,6 @@ def ensure_fifo(path: Path) -> None:
         return
     os.mkfifo(path)
     os.chmod(path, 0o666)
-
-
-def preview_loop(state: BackendState) -> None:
-    while not state.stop_event.is_set():
-        try:
-            state.capture_preview()
-        except Exception:
-            logging.exception("Preview capture failed")
-        fps = max(1, safe_int(state.config.get("video_fps", "25"), 25))
-        divider = max(1, safe_int(state.config.get("divider", "1"), 1))
-        state.stop_event.wait(max(0.2, divider / fps))
 
 
 def motion_loop(state: BackendState) -> None:
@@ -1195,7 +1224,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         state.start_camera()
-        threading.Thread(target=preview_loop, args=(state,), daemon=True).start()
         threading.Thread(target=motion_loop, args=(state,), daemon=True).start()
         fifo_loop(state)
     except Exception:

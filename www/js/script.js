@@ -203,13 +203,30 @@ var previous_halted = 99;
 var mjpeg_mode = 0;
 var preview_delay = 0;
 
+// The camera makes 10 pictures a second, or 5 while recording.
+var picture_file = "cam.jpg?time=";
+var picture_asked = 0;
+var picture_errors = 0;
+
+function ask_picture() {
+  // Nobody is looking, so save the Pi some work.
+  if (halted || document.hidden) {
+    setTimeout(ask_picture, 500);
+    return;
+  }
+  picture_asked = Date.now();
+  mjpeg_img.src = picture_file + picture_asked;
+}
+
 function reload_img () {
-  if(!halted) mjpeg_img.src = "cam_pic.php?time=" + new Date().getTime() + "&pDelay=" + preview_delay;
-  else setTimeout("reload_img()", 500);
+  picture_errors = 0;
+  setTimeout(ask_picture, Math.max(10, preview_delay / 1000 - (Date.now() - picture_asked)));
 }
 
 function error_img () {
-  setTimeout("mjpeg_img.src = 'cam_pic.php?time=' + new Date().getTime();", 100);
+  // Without the link to the picture, ask PHP for it.
+  if (++picture_errors == 3) picture_file = "cam_pic.php?time=";
+  setTimeout(ask_picture, 500);
 }
 
 function updatePreview(cycle)
@@ -348,9 +365,7 @@ function next_cmd() {
 }
 
 function update_preview_delay() {
-   var video_fps = parseInt(document.getElementById("video_fps").value);
-   var divider = parseInt(document.getElementById("divider").value);
-   preview_delay = Math.floor(divider / Math.max(video_fps,1) * 1000000);
+   preview_delay = Math.max(1, parseInt(document.getElementById("divider").value) || 1) * 100000;
 }
 
 //
@@ -360,14 +375,14 @@ function init(mjpeg, video_fps, divider) {
   mjpeg_img = document.getElementById("mjpeg_dest");
   hashHandler();
   window.onhashchange = hashHandler;
-  preview_delay = Math.floor(divider / Math.max(video_fps,1) * 1000000);
+  preview_delay = Math.max(1, divider) * 100000;
   if (mjpeg) {
     mjpegmode = 1;
   } else {
      mjpegmode = 0;
      mjpeg_img.onload = reload_img;
      mjpeg_img.onerror = error_img;
-     reload_img();
+     ask_picture();
   }
   reload_ajax("");
 }

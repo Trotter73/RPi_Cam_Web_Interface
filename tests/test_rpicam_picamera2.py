@@ -20,13 +20,13 @@ class FakeCamera(rpicam_picamera2.CameraAdapter):
     def stop(self):
         self.started = False
 
-    def capture_jpeg(self, path, size=None, quality=85):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"jpg")
+    def set_preview(self, path, width, quality, divider):
+        self.preview = (width, quality, divider)
 
     def capture_still(self, path, width, height, quality):
         self.still = (width, height, quality)
-        self.capture_jpeg(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"jpg")
 
     def describe(self):
         return {"model": "fake", "width": 2592, "height": 1944, "video_width": 1920, "video_height": 1080}
@@ -40,9 +40,6 @@ class FakeCamera(rpicam_picamera2.CameraAdapter):
 
     def set_controls(self, controls):
         self.controls = controls
-
-    def set_motion(self, enabled):
-        self.motion = enabled
 
     def motion_frame(self):
         return None
@@ -155,9 +152,9 @@ class Picamera2BackendTests(unittest.TestCase):
         noise = np.random.default_rng(1)
 
         def picture(spot=None, light=0):
-            frame = noise.normal(100 + light, 6, (240, 320))
+            frame = noise.normal(100 + light, 6, (128, 170))
             if spot is not None:
-                frame[100:150, spot : spot + 40] += 60
+                frame[50:75, spot : spot + 20] += 60
             return frame.clip(0, 255).astype(np.uint8)
 
         detector = rpicam_picamera2.MotionDetector()
@@ -177,10 +174,39 @@ class Picamera2BackendTests(unittest.TestCase):
         run(5, lambda n: picture(light=90))
         run(5, lambda n: picture(), scene=2)
         self.assertEqual(events, [], "noise, changing light and new settings are not motion")
-        run(4, lambda n: picture(spot=n * 12))
+        run(4, lambda n: picture(spot=n * 6))
         self.assertEqual([event for event, _ in events], [True])
         run(10, lambda n: picture())
         self.assertEqual([event for event, _ in events], [True, False])
+
+    def test_live_view_orientation_matches_a_turned_photo(self):
+        import io
+
+        from PIL import Image, ImageOps
+
+        corners = Image.new("RGB", (64, 32))
+        for colour, x, y in (("red", 0, 0), ("lime", 32, 0), ("blue", 0, 16), ("white", 32, 16)):
+            corners.paste(colour, (x, y, x + 32, y + 16))
+        jpeg = io.BytesIO()
+        corners.save(jpeg, "JPEG", quality=95)
+
+        def look(image):
+            w, h = image.size
+            points = [(w // 4, h // 4), (3 * w // 4, h // 4), (w // 4, 3 * h // 4), (3 * w // 4, 3 * h // 4)]
+            return image.size, [tuple(c > 128 for c in image.convert("RGB").getpixel(p)) for p in points]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            live, photo = Path(tmp) / "cam.jpg", Path(tmp) / "photo.jpg"
+            preview = rpicam_picamera2.PreviewFile(live)
+            for rotation in (0, 90, 270):
+                for hflip in (False, True):
+                    for vflip in (False, True):
+                        preview.set_orientation(rpicam_picamera2.exif_orientation(rotation, hflip, vflip))
+                        preview.write(jpeg.getvalue())
+                        photo.write_bytes(jpeg.getvalue())
+                        rpicam_picamera2.turn_jpeg(photo, rotation, hflip, vflip)
+                        with Image.open(live) as a, Image.open(photo) as b:
+                            self.assertEqual(look(ImageOps.exif_transpose(a)), look(b), (rotation, hflip, vflip))
 
     def test_sizes_fit_the_camera(self):
         fit = rpicam_picamera2.fit_size

@@ -395,19 +395,19 @@ fi
 if [ "$camera_backend" == "picamera2" ]; then
    camera_packages="python3-picamera2 python3-pil ffmpeg"
 else
-   camera_packages="gpac"
+   camera_packages="gpac motion gstreamer1.0-tools"
 fi
 
 if [ "$webserver" == "apache" ]; then
-   sudo apt-get install -y apache2 $phpv $phpv-cli libapache2-mod-$phpv $camera_packages motion zip gstreamer1.0-tools
+   sudo apt-get install -y apache2 $phpv $phpv-cli libapache2-mod-$phpv $camera_packages zip
    if [ $? -ne 0 ]; then exit; fi
    fn_apache
 elif [ "$webserver" == "nginx" ]; then
-   sudo apt-get install -y nginx $phpv-fpm $phpv-cli $phpv-common apache2-utils $camera_packages motion zip gstreamer1.0-tools
+   sudo apt-get install -y nginx $phpv-fpm $phpv-cli $phpv-common apache2-utils $camera_packages zip
    if [ $? -ne 0 ]; then exit; fi
    fn_nginx
 elif [ "$webserver" == "lighttpd" ]; then
-   sudo apt-get install -y  lighttpd $phpv-cli $phpv-common $phpv-cgi $phpv $camera_packages motion zip gstreamer1.0-tools
+   sudo apt-get install -y  lighttpd $phpv-cli $phpv-common $phpv-cgi $phpv $camera_packages zip
    if [ $? -ne 0 ]; then exit; fi
    fn_lighttpd
 fi
@@ -435,7 +435,8 @@ if [ ! -d /dev/shm/mjpeg ]; then
    mkdir /dev/shm/mjpeg
 fi
 
-if [ "$jpglink" == "yes" ]; then
+# The page loads this directly, which is much lighter than going through PHP
+if [ "$jpglink" == "yes" ] || [ "$camera_backend" == "picamera2" ]; then
 	if [ ! -e /var/www$rpicamdir/cam.jpg ]; then
 	   sudo ln -sf /dev/shm/mjpeg/cam.jpg /var/www$rpicamdir/cam.jpg
 	fi
@@ -481,7 +482,13 @@ if [ -e /var/www$rpicamdir/uconfig ]; then
    sudo chown www-data:www-data /var/www$rpicamdir/uconfig
 fi
 
-fn_motion
+if [ "$camera_backend" == "picamera2" ]; then
+   # Motion detection is built in. Earlier versions set up the separate motion
+   # program, which uses a lot of CPU and would report motion as well.
+   sudo systemctl disable --now motion.service >/dev/null 2>&1 || true
+else
+   fn_motion
+fi
 fn_autostart
 
 if [ -e /var/www$rpicamdir/uconfig ]; then
