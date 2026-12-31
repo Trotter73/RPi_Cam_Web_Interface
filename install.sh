@@ -22,487 +22,181 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-# Description
-# This script installs a browser-interface to control the RPi Cam. It can be run
-# on any Raspberry Pi with a newly installed raspbian and enabled camera-support.
-# RPI_Cam_Web_Interface installer by Silvan Melchior
-# Edited by jfarcher to work with github
-# Edited by slabua to support custom installation folder
-# Additions by btidey, miraaz, gigpi
-# Rewritten and split up by Bob Tidey 
+# Installs RPi Cam Web Interface on Raspberry Pi OS Trixie or later.
+# Usage: ./install.sh       asks for the settings
+#        ./install.sh q     uses the settings in config.txt without asking
+# Run it again at any time to update or to change the settings. Photos, videos
+# and camera settings are kept.
 
-#Debug enable next 3 lines
-exec 5> install.txt
-BASH_XTRACEFD="5"
-set -x
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+source ./scripts_common.sh
 
-cd $(dirname $(readlink -f $0))
+save_config ()
+{
+   {
+      echo "# Settings for install.sh"
+      printf 'rpicamdir=%q\nautostart=%q\nwebport=%q\nuser=%q\nwebpasswd=%q\n' \
+         "$rpicamdir" "$autostart" "$webport" "$user" "$webpasswd"
+   } > config.txt
+   # It holds the web page's password.
+   chmod 600 config.txt
+}
 
-if [ $(dpkg-query -W -f='${Status}' "dialog" 2>/dev/null | grep -c "ok installed") -eq 0 ]; then
-  sudo apt-get install -y dialog
+os_version=$(. /etc/os-release; echo "${VERSION_ID:-0}")
+if [ "${os_version%%.*}" -lt 13 ]; then
+   fail "this needs Raspberry Pi OS Trixie (13) or later, and this is $(. /etc/os-release; echo "$PRETTY_NAME")."
 fi
 
-#Legacy support Bullseye
-read -d . VERSION < /etc/debian_version
-echo $VERSION
-camera_backend_default="legacy"
-if [ $VERSION  -eq 10 ]; then
-   phpversion=7.3
-elif [ $VERSION -eq 11 ]; then
-   phpversion=7.4
-#following is done by enable legacy camera in updates raspi-config
-#   sudo sed -i 's/^camera_auto_detect=1/#camera_auto_detect=1/g' /boot/config.txt
-#   sudo grep -qxF 'start_x=1' /boot/config.txt || sudo sed -i '$ a start_x=1' /boot/config.txt
-#   sudo grep -qxF 'gpu_mem=128' /boot/config.txt || sudo sed -i '$ a gpu_mem=128' /boot/config.txt
-   sudo mkdir -p /opt/vc/bin
-elif [ $VERSION -eq 12 ]; then
-   phpversion=8.2
-#following is done by enable legacy camera in updates raspi-config
-#   sudo sed -i 's/^camera_auto_detect=1/#camera_auto_detect=1/g' /boot/config.txt
-#   sudo grep -qxF 'start_x=1' /boot/config.txt || sudo sed -i '$ a start_x=1' /boot/config.txt
-#   sudo grep -qxF 'gpu_mem=128' /boot/config.txt || sudo sed -i '$ a gpu_mem=128' /boot/config.txt
-   sudo mkdir -p /opt/vc/bin
-elif [ $VERSION -eq 13 ]; then
-   phpversion=8.4
-   camera_backend_default="picamera2"
-   sudo mkdir -p /opt/vc/bin
-else
-   phpversion=7.0
-fi
-
-# Terminal colors
-color_red="tput setaf 1"
-color_green="tput setaf 2"
-color_reset="tput sgr0"
-
-# Version stuff moved out functions as we need it more when one time.
-versionfile="./www/config.php"
-version=$(cat $versionfile | grep "'APP_VERSION'" | cut -d "'" -f4)
-backtitle="Copyright (c) 2015, Bob Tidey. RPi Cam $version"
-jpglink="no"
-
-# Config options located in ./config.txt. In first run script makes that file for you.
-if [ ! -e ./config.txt ]; then
-      sudo echo "#This is config file for main installer. Put any extra options in here." > ./config.txt
-      sudo echo "rpicamdir=\"html\"" >> ./config.txt
-      sudo echo "webserver=\"apache\"" >> ./config.txt
-      sudo echo "webport=\"80\"" >> ./config.txt
-      sudo echo "user=\"\"" >> ./config.txt
-      sudo echo "webpasswd=\"\"" >> ./config.txt
-      sudo echo "autostart=\"yes\"" >> ./config.txt
-      sudo echo "jpglink=\"no\"" >> ./config.txt
-      sudo echo "phpversion=\"$phpversion\"" >> ./config.txt
-      sudo echo "camera_backend=\"$camera_backend_default\"" >> ./config.txt
-      sudo echo "" >> ./config.txt
-      sudo chmod 664 ./config.txt
-fi
-
-source ./config.txt
-if [ -z "$camera_backend" ]; then
-   camera_backend="$camera_backend_default"
-fi
-rpicamdirold=$rpicamdir
-if [ ! "${rpicamdirold:0:1}" == "" ]; then
-   rpicamdirold=/$rpicamdirold
-fi
-
-
-#Allow for a quiet install
-rm exitfile.txt >/dev/null 2>&1
-if [ $# -eq 0 ] || [ "$1" != "q" ]; then
-   exec 3>&1
-   dialog                                         \
-   --separate-widget $'\n'                        \
-   --title "Configuration Options"    \
-   --backtitle "$backtitle"					   \
-   --form ""                                      \
-   0 0 0                                          \
-   "Cam subfolder:"        1 1   "$rpicamdir"   1 32 15 0  \
-   "Autostart:(yes/no)"    2 1   "$autostart"   2 32 15 0  \
-   "Server:(apache/nginx/lighttpd)" 3 1   "$webserver"   3 32 15 0  \
-   "Webport:"              4 1   "$webport"     4 32 15 0  \
-   "User:(blank=nologin)"  5 1   "$user"        5 32 15 0  \
-   "Password:"             6 1   "$webpasswd"   6 32 15 0  \
-   "jpglink:(yes/no)"      7 1   "$jpglink"     7 32 15 0  \
-   "php:(buster 7.3,bookworm 8.2,trixie 8.4)" 8 1 "$phpversion" 8 42 15 0  \
-   "Camera backend:(legacy/picamera2)" 9 1 "$camera_backend" 9 42 15 0  \
-   2>&1 1>&3 | {
-      read -r rpicamdir
-      read -r autostart
-      read -r webserver
-      read -r webport
-      read -r user
-      read -r webpasswd
-	  read -r jpglink
-	  read -r phpversion
-      read -r camera_backend
-   if [ -n "$webport" ]; then
-      sudo echo "#This is edited config file for main installer. Put any extra options in here." > ./config.txt
-      sudo echo "rpicamdir=\"$rpicamdir\"" >> ./config.txt
-      sudo echo "webserver=\"$webserver\"" >> ./config.txt
-      sudo echo "webport=\"$webport\"" >> ./config.txt
-      sudo echo "user=\"$user\"" >> ./config.txt
-      sudo echo "webpasswd=\"$webpasswd\"" >> ./config.txt
-      sudo echo "autostart=\"$autostart\"" >> ./config.txt
-      sudo echo "jpglink=\"$jpglink\"" >> ./config.txt
-      sudo echo "phpversion=\"$phpversion\"" >> ./config.txt
-      sudo echo "camera_backend=\"$camera_backend\"" >> ./config.txt
-      sudo echo "" >> ./config.txt
-   else
-      echo "exit" > ./exitfile.txt
-   fi
-   }
-   exec 3>&-
-
-   if [ -e exitfile.txt ]; then
-      rm exitfile.txt
-      exit
-   fi
-
+# Defaults for a first install
+rpicamdir="html"
+autostart="yes"
+webport="80"
+user=""
+webpasswd=""
+webserver="apache"
+if [ -e config.txt ]; then
    source ./config.txt
-   if [ -z "$camera_backend" ]; then
-      camera_backend="$camera_backend_default"
+fi
+if [ "$webserver" != "apache" ]; then
+   fail "this version only supports Apache, and config.txt says $webserver. Remove $webserver, delete config.txt and run this again."
+fi
+set_web_folder
+old_web="$web"
+# Logs from earlier versions, which could include the web page's password
+rm -f install.txt start.txt stop.txt update.txt remove.txt
+
+if [ "$1" != "q" ]; then
+   command -v dialog >/dev/null || sudo apt-get install -y dialog || fail "dialog could not be installed."
+   answers=$(dialog --stdout --separate-widget $'\n' \
+      --title "RPi Cam Web Interface" \
+      --form "\nThe web page will be at http://this-pi/folder" 15 60 5 \
+      "Folder:"                      1 1 "$rpicamdir" 1 32 20 0 \
+      "Start at boot (yes/no):"      2 1 "$autostart" 2 32 20 0 \
+      "Web port:"                    3 1 "$webport"   3 32 20 0 \
+      "User (blank for no login):"   4 1 "$user"      4 32 20 0 \
+      "Password:"                    5 1 "$webpasswd" 5 32 20 0) || { clear; echo "Cancelled, nothing was changed."; exit 1; }
+   clear
+   { read -r rpicamdir; read -r autostart; read -r webport; read -r user; read -r webpasswd; } <<< "$answers"
+fi
+
+set_web_folder
+[[ "$webport" =~ ^[0-9]+$ ]] || fail "the web port must be a number."
+if [ -n "$user" ] && [ -z "$webpasswd" ]; then
+   fail "a user needs a password too."
+fi
+save_config
+
+echo "Installing packages..."
+sudo apt-get install -y apache2 php php-cli libapache2-mod-php python3-picamera2 python3-pil ffmpeg zip ||
+   fail "some packages could not be installed. Try 'sudo apt update' first."
+
+# Stop what is running, including anything from an earlier version
+./stop.sh
+
+if [ "$web" != "$old_web" ] && [ -e "$old_web/index.php" ]; then
+   echo "The web page used to be in $old_web. Its photos and videos are still there:"
+   echo "copy them from $old_web/media to $web/media if you want them."
+fi
+
+sudo mkdir -p "$web/media"
+colours=$(cat "$web/css/extrastyle.txt" 2>/dev/null)
+sudo cp -r www/* "$web/"
+# Keep the chosen colours, if this version still has them
+if [ -n "$colours" ] && [ -e "$web/css/$colours" ]; then
+   echo -n "$colours" | sudo tee "$web/css/extrastyle.txt" >/dev/null
+fi
+
+# Files that earlier versions installed
+for name in css/es_Modern.css css/es_Night.css motion.php FIFO11 index.html \
+      uPresetsN-IMX219.html uPresetsN-OV5647.html uPresetsP-IMX219.html uPresetsP-OV5647.html uPresetsv2.html; do
+   if [ -e "$web/$name" ]; then
+      sudo rm "${web:?}/${name:?}"
    fi
+done
+if [ -e "$web/pipan_on" ] && [ -e "$web/pipan_off" ]; then
+   sudo rm "${web:?}/pipan_off"
 fi
-
-if [ ! "${rpicamdir:0:1}" == "" ]; then
-   rpicamdir=/$rpicamdir
-   rpicamdirEsc=${rpicamdir//\//\\\/}
-else
-   rpicamdirEsc=""
+if grep -qs "RPi Cam Web Interface Restricted Area" "$web/.htaccess"; then
+   sudo rm "${web:?}/.htaccess"
 fi
+sudo rm -f /opt/vc/bin/raspimjpeg /usr/bin/raspimjpeg
+sudo rm -f /etc/apache2/sites-available/raspicam.conf /etc/apache2/sites-enabled/raspicam.conf
+# They also set up the separate motion program, which uses a lot of CPU and
+# would report motion as well as the detection that is now built in.
+sudo systemctl disable --now motion.service >/dev/null 2>&1
 
-fn_stop ()
-{ # This is function stop
-        sudo killall raspimjpeg 2>/dev/null
-        sudo pkill -f '[r]picam_picamera2.py' 2>/dev/null
-        sudo pkill -f '[/]usr/bin/raspimjpeg' 2>/dev/null
-        sudo pkill -f '[/]opt/vc/bin/raspimjpeg' 2>/dev/null
-        sudo killall php 2>/dev/null
-        sudo killall motion 2>/dev/null
-}
-
-fn_reboot ()
-{ # This is function reboot system
-  dialog --title "Start camera system now" --backtitle "$backtitle" --yesno "Start now?" 5 33
-  response=$?
-    case $response in
-      0) ./start.sh;;
-      1) dialog --title 'Start or Reboot message' --colors --infobox "\Zb\Z1"'Manually run ./start.sh or reboot!' 4 28 ; sleep 2;;
-      255) dialog --title 'Start or Reboot message' --colors --infobox "\Zb\Z1"'Manually run ./start.sh or reboot!' 4 28 ; sleep 2;;
-    esac
-}
-
-
-fn_apache ()
-{
-aconf="etc/apache2/sites-available/raspicam.conf"
-cp $aconf.1 $aconf
-if [ -e "\/$aconf" ]; then
-   sudo rm "\/$aconf"
-fi
-if [ -e /etc/apache2/conf-available/other-vhosts-access-log.conf ]; then
-   aotherlog="/etc/apache2/conf-available/other-vhosts-access-log.conf"
-else
-   aotherlog="/etc/apache2/conf.d/other-vhosts-access-log"
-fi
-tmpfile=$(mktemp)
-sudo awk '/NameVirtualHost \*:/{c+=1}{if(c==1){sub("NameVirtualHost \\*:.*","NameVirtualHost *:'$webport'",$0)};print}' /etc/apache2/ports.conf > "$tmpfile" && sudo mv "$tmpfile" /etc/apache2/ports.conf
-sudo awk '/Listen/{c+=1}{if(c==1){sub("Listen.*","Listen '$webport'",$0)};print}' /etc/apache2/ports.conf > "$tmpfile" && sudo mv "$tmpfile" /etc/apache2/ports.conf
-sudo awk '/<VirtualHost \*:/{c+=1}{if(c==1){sub("<VirtualHost \\*:.*","<VirtualHost *:'$webport'>",$0)};print}' $aconf > "$tmpfile" && sudo mv "$tmpfile" $aconf
-sudo sed -i "s/<Directory\ \/var\/www\/.*/<Directory\ \/var\/www$rpicamdirEsc>/g" $aconf
-if [ "$user" == "" ]; then
-	sudo sed -i "s/AllowOverride\ .*/AllowOverride None/g" $aconf
-else
-   if [ ! -e /usr/local/.htpasswd ]; then
-      sudo htpasswd -b -B -c /usr/local/.htpasswd $user $webpasswd
+for pipe in FIFO FIFO1; do
+   if [ -e "$web/$pipe" ] && [ ! -p "$web/$pipe" ]; then
+      sudo rm "${web:?}/${pipe:?}"
    fi
-   sudo htpasswd -b -B /usr/local/.htpasswd $user $webpasswd
-   sudo sed -i "s/AllowOverride\ .*/AllowOverride All/g" $aconf
-   if [ ! -e /var/www$rpicamdir/.htaccess ]; then
-      sudo bash -c "cat > /var/www$rpicamdir/.htaccess" << EOF
-AuthName "RPi Cam Web Interface Restricted Area"
-AuthType Basic
-AuthUserFile /usr/local/.htpasswd
-Require valid-user
-EOF
-      sudo chown -R www-data:www-data /var/www$rpicamdir/.htaccess
+   if [ ! -e "$web/$pipe" ]; then
+      sudo mkfifo "$web/$pipe"
    fi
-fi
-sudo mv $aconf /$aconf
-if [ ! -e /etc/apache2/sites-enabled/raspicam.conf ]; then
-   sudo ln -sf /$aconf /etc/apache2/sites-enabled/raspicam.conf
-fi
-sudo sed -i 's/^CustomLog/#CustomLog/g' $aotherlog
-sudo a2dissite 000-default.conf >/dev/null 2>&1
-sudo service apache2 restart
-}
+   sudo chmod 666 "$web/$pipe"
+done
 
-fn_nginx ()
-{
-aconf="etc/nginx/sites-available/rpicam"
-cp $aconf.1 $aconf
-if [ -e "\/$aconf" ]; then
-   sudo rm "\/$aconf"
-fi
-#uncomment next line if wishing to always access by http://ip as the root
-#sudo sed -i "s:root /var/www;:root /var/www$rpicamdirEsc;:g" $aconf 
-sudo mv /etc/nginx/sites-available/*default* etc/nginx/sites-available/ >/dev/null 2>&1
-#remove link file as nginx now errors if link invalid
-sudo rm /etc/nginx/sites-enabled/*default* >/dev/null 2>&1
-
-if [ "$user" == "" ]; then
-   sed -i "s/auth_basic\ .*/auth_basic \"Off\";/g" $aconf
-   sed -i "s/\ auth_basic_user_file/#auth_basic_user_file/g" $aconf
-else
-   sudo htpasswd -b -c /usr/local/.htpasswd $user $webpasswd
-   sed -i "s/auth_basic\ .*/auth_basic \"Restricted\";/g" $aconf
-   sed -i "s/#auth_basic_user_file/\ auth_basic_user_file/g" $aconf
-fi
-sed -i "s/\/var\/run\/php5-fpm\.sock;/\/run\/php\/php$phpversion-fpm\.sock;/g" $aconf
-sudo sed -i -E "s/(listen.+?)80/\1$webport/g" $aconf
-# following line sets root url to direct subfolder. This is inconsistent with other usage.
-#sudo sed -i -E "s/root \/var\/www/root \/var\/www$rpicamdirEsc/" $aconf
-sudo mv $aconf /$aconf
-sudo chmod 644 /$aconf
-if [ ! -e /etc/nginx/sites-enabled/rpicam ]; then
-   sudo ln -sf /$aconf /etc/nginx/sites-enabled/rpicam
-fi
-
-# Update nginx main config file
-sudo sed -i "s/worker_processes 4;/worker_processes 2;/g" /etc/nginx/nginx.conf
-sudo sed -i "s/worker_connections 768;/worker_connections 128;/g" /etc/nginx/nginx.conf
-sudo sed -i "s/gzip on;/gzip off;/g" /etc/nginx/nginx.conf
-if [ "$NGINX_DISABLE_LOGGING" != "" ]; then
-   sudo sed -i "s:access_log /var/log/nginx/nginx/access.log;:access_log /dev/null;:g" /etc/nginx/nginx.conf
-fi
-
-phpnv=/etc/php/$phpversion
-sudo sh -c "echo \"cgi.fix_pathinfo = 0;\" >> $phpnv/fpm/php.ini"
-sudo service nginx restart
-}
-
-fn_lighttpd ()
-{
-sudo lighty-enable-mod fastcgi-php
-sudo sed -i "s/^server.document-root.*/server.document-root  = \"\/var\/www$rpicamdirEsc\"/g" /etc/lighttpd/lighttpd.conf
-sudo sed -i "s/^server.port.*/server.port  = $webport/g" /etc/lighttpd/lighttpd.conf
-#sudo service lighttpd restart  
-sudo /etc/init.d/lighttpd force-reload
- }
-
-fn_motion ()
-{
-sudo sed -i "s/^daemon.*/daemon on/g" /etc/motion/motion.conf		
-sudo sed -i "s/^logfile.*/;logfile \/tmp\/motion.log /g" /etc/motion/motion.conf		
-sudo sed -i "s/^; netcam_url.*/netcam_url/g" /etc/motion/motion.conf		
-sudo sed -i "s/^netcam_url.*/netcam_url http:\/\/localhost:$webport$rpicamdirEsc\/cam_pic.php/g" /etc/motion/motion.conf		
-if [ "$user" == "" ]; then
-   sudo sed -i "s/^netcam_userpass.*/; netcam_userpass value/g" /etc/motion/motion.conf		
-else
-   sudo sed -i "s/^; netcam_userpass.*/netcam_userpass/g" /etc/motion/motion.conf		
-   sudo sed -i "s/^netcam_userpass.*/netcam_userpass $user:$webpasswd/g" /etc/motion/motion.conf		
-fi
-sudo sed -i "s/^; on_event_start.*/on_event_start/g" /etc/motion/motion.conf		
-sudo sed -i "s/^on_event_start.*/on_event_start echo -n \'1\' >\/var\/www$rpicamdirEsc\/FIFO1/g" /etc/motion/motion.conf		
-sudo sed -i "s/^; on_event_end.*/on_event_end/g" /etc/motion/motion.conf		
-sudo sed -i "s/^on_event_end.*/on_event_end echo -n \'0\' >\/var\/www$rpicamdirEsc\/FIFO1/g" /etc/motion/motion.conf		
-sudo sed -i "s/control_port.*/control_port 6642/g" /etc/motion/motion.conf		
-sudo sed -i "s/control_html_output.*/control_html_output off/g" /etc/motion/motion.conf		
-sudo sed -i "s/^output_pictures.*/output_pictures off/g" /etc/motion/motion.conf		
-sudo sed -i "s/^ffmpeg_output_movies on/ffmpeg_output_movies off/g" /etc/motion/motion.conf		
-sudo sed -i "s/^ffmpeg_cap_new on/ffmpeg_cap_new off/g" /etc/motion/motion.conf		
-sudo sed -i "s/^stream_port.*/stream_port 0/g" /etc/motion/motion.conf		
-sudo sed -i "s/^webcam_port.*/webcam_port 0/g" /etc/motion/motion.conf		
-sudo sed -i "s/^process_id_file/; process_id_file/g" /etc/motion/motion.conf
-sudo sed -i "s/^videodevice/; videodevice/g" /etc/motion/motion.conf
-sudo sed -i "s/^event_gap 60/event_gap 3/g" /etc/motion/motion.conf
-sudo chown motion:www-data /etc/motion/motion.conf
-sudo chmod 664 /etc/motion/motion.conf
-}
-
-fn_autostart ()
-{
-if [ "$camera_backend" == "picamera2" ]; then
-   sudo cp etc/systemd/rpicam-web.service /etc/systemd/system/
-   sed "s#@WEBDIR@#/var/www$rpicamdir#g" etc/systemd/rpicam-schedule.service | sudo tee /etc/systemd/system/rpicam-schedule.service >/dev/null
-   sudo systemctl daemon-reload
-   if [ "$autostart" == "yes" ]; then
-      sudo systemctl enable rpicam-web.service
-   else
-      sudo systemctl disable rpicam-web.service >/dev/null 2>&1
-   fi
-   return
-fi
-tmpfile=$(mktemp)
-sudo sed '/#START/,/#END/d' /etc/rc.local > "$tmpfile" && sudo mv "$tmpfile" /etc/rc.local
-# Remove to growing plank lines.
-sudo awk '!NF {if (++n <= 1) print; next}; {n=0;print}' /etc/rc.local > "$tmpfile" && sudo mv "$tmpfile" /etc/rc.local
-if [ "$autostart" == "yes" ]; then
-   if ! grep -Fq '#START RASPIMJPEG SECTION' /etc/rc.local; then
-      sudo sed -i '/exit 0/d' /etc/rc.local
-      sudo bash -c "cat >> /etc/rc.local" << EOF
-#START RASPIMJPEG SECTION
-mkdir -p /dev/shm/mjpeg
-chown www-data:www-data /dev/shm/mjpeg
-chmod 777 /dev/shm/mjpeg
-sleep 4;su -c 'raspimjpeg > /dev/null 2>&1 &' www-data
-if [ -e /etc/debian_version ]; then
-  sleep 4;su -c 'php /var/www$rpicamdir/schedule.php > /dev/null 2>&1 &' www-data
-else
-  sleep 4;su -s '/bin/bash' -c 'php /var/www$rpicamdir/schedule.php > /dev/null 2>&1 &' www-data
-fi
-#END RASPIMJPEG SECTION
-
-exit 0
-EOF
-   else
-      tmpfile=$(mktemp)
-      sudo sed '/#START/,/#END/d' /etc/rc.local > "$tmpfile" && sudo mv "$tmpfile" /etc/rc.local
-      # Remove to growing plank lines.
-      sudo awk '!NF {if (++n <= 1) print; next}; {n=0;print}' /etc/rc.local > "$tmpfile" && sudo mv "$tmpfile" /etc/rc.local
-   fi
-
-fi
-sudo chown root:root /etc/rc.local
-sudo chmod 755 /etc/rc.local
-}
-
-#Main install)
-fn_stop
-
-sudo mkdir -p /var/www$rpicamdir/media
-#move old material if changing from a different install folder
-if [ ! "$rpicamdir" == "$rpicamdirold" ]; then
-   if [ -e /var/www$rpicamdirold/index.php ]; then
-      sudo mv /var/www$rpicamdirold/* /var/www$rpicamdir
-   fi
-fi
-
-sudo cp -r www/* /var/www$rpicamdir/
-# Files that earlier versions installed and this one no longer has
-sudo rm -f /var/www$rpicamdir/css/es_{Modern,Night}.css /var/www$rpicamdir/uPresets{N,P,v}*.html
-if [ -e /var/www$rpicamdir/index.html ]; then
-   sudo rm /var/www$rpicamdir/index.html
-fi
-
-if [[ "$phpversion" == "7.3" ]]; then
-   phpv=php7.3
-else
-   phpv=php$phpversion
-fi
-
-if [ "$camera_backend" == "picamera2" ]; then
-   camera_packages="python3-picamera2 python3-pil ffmpeg"
-else
-   camera_packages="gpac motion gstreamer1.0-tools"
-fi
-
-if [ "$webserver" == "apache" ]; then
-   sudo apt-get install -y apache2 $phpv $phpv-cli libapache2-mod-$phpv $camera_packages zip
-   if [ $? -ne 0 ]; then exit; fi
-   fn_apache
-elif [ "$webserver" == "nginx" ]; then
-   sudo apt-get install -y nginx $phpv-fpm $phpv-cli $phpv-common apache2-utils $camera_packages zip
-   if [ $? -ne 0 ]; then exit; fi
-   fn_nginx
-elif [ "$webserver" == "lighttpd" ]; then
-   sudo apt-get install -y  lighttpd $phpv-cli $phpv-common $phpv-cgi $phpv $camera_packages zip
-   if [ $? -ne 0 ]; then exit; fi
-   fn_lighttpd
-fi
-
-#Make sure user www-data has bash shell
-sudo sed -i "s/^www-data:x.*/www-data:x:33:33:www-data:\/var\/www:\/bin\/bash/g" /etc/passwd
-
-if [ ! -e /var/www$rpicamdir/FIFO ]; then
-   sudo mknod /var/www$rpicamdir/FIFO p
-fi
-sudo chmod 666 /var/www$rpicamdir/FIFO
-
-if [ ! -e /var/www$rpicamdir/FIFO11 ]; then
-   sudo mknod /var/www$rpicamdir/FIFO11 p
-fi
-sudo chmod 666 /var/www$rpicamdir/FIFO11
-
-if [ ! -e /var/www$rpicamdir/FIFO1 ]; then
-   sudo mknod /var/www$rpicamdir/FIFO1 p
-fi
-
-sudo chmod 666 /var/www$rpicamdir/FIFO1
-
-if [ ! -d /dev/shm/mjpeg ]; then
-   mkdir /dev/shm/mjpeg
-fi
-
-# The page loads this directly, which is much lighter than going through PHP
-if [ "$jpglink" == "yes" ] || [ "$camera_backend" == "picamera2" ]; then
-	if [ ! -e /var/www$rpicamdir/cam.jpg ]; then
-	   sudo ln -sf /dev/shm/mjpeg/cam.jpg /var/www$rpicamdir/cam.jpg
-	fi
-fi
-
-if [ -e /var/www$rpicamdir/status_mjpeg.txt ]; then
-   sudo rm /var/www$rpicamdir/status_mjpeg.txt
-fi
+# These are kept in memory, because they change all the time.
+sudo install -d -o www-data -g www-data -m 777 /dev/shm/mjpeg
 if [ ! -e /dev/shm/mjpeg/status_mjpeg.txt ]; then
-   echo -n 'halted' > /dev/shm/mjpeg/status_mjpeg.txt
+   echo -n "halted" | sudo tee /dev/shm/mjpeg/status_mjpeg.txt >/dev/null
 fi
 sudo chown www-data:www-data /dev/shm/mjpeg/status_mjpeg.txt
-sudo ln -sf /dev/shm/mjpeg/status_mjpeg.txt /var/www$rpicamdir/status_mjpeg.txt
+sudo ln -sfn /dev/shm/mjpeg/status_mjpeg.txt "$web/status_mjpeg.txt"
+sudo ln -sfn /dev/shm/mjpeg/cam.jpg "$web/cam.jpg"
 
-sudo chown -R www-data:www-data /var/www$rpicamdir
-sudo cp etc/sudoers.d/RPI_Cam_Web_Interface /etc/sudoers.d/
-sudo chmod 440 /etc/sudoers.d/RPI_Cam_Web_Interface
-
-if [ "$camera_backend" == "picamera2" ]; then
-   sudo cp -r bin/rpicam_picamera2.py /opt/vc/bin/raspimjpeg
-else
-   sudo cp -r bin/raspimjpeg /opt/vc/bin/
-fi
-sudo chmod 755 /opt/vc/bin/raspimjpeg
-sudo ln -sf /opt/vc/bin/raspimjpeg /usr/bin/raspimjpeg
-
-sed -e "s/www/www$rpicamdirEsc/" etc/raspimjpeg/raspimjpeg.1 > etc/raspimjpeg/raspimjpeg
-if [[ `cat /proc/cmdline |awk -v RS=' ' -F= '/boardrev/ { print $2 }'` == "0x11" ]]; then
-   sed -i 's/^camera_num 0/camera_num 1/g' etc/raspimjpeg/raspimjpeg
-fi
+# Camera settings. Changes made on the web page are in uconfig.
 if [ -e /etc/raspimjpeg ]; then
-   $color_green; echo "Your custom raspimjpg backed up at /etc/raspimjpeg.bak"; $color_reset
-   sudo cp -r /etc/raspimjpeg /etc/raspimjpeg.bak
+   sudo cp /etc/raspimjpeg /etc/raspimjpeg.bak
 fi
-sudo cp -r etc/raspimjpeg/raspimjpeg /etc/
-sudo chmod 644 /etc/raspimjpeg
-if [ ! -e /var/www$rpicamdir/raspimjpeg ]; then
-   sudo ln -s /etc/raspimjpeg /var/www$rpicamdir/raspimjpeg
-fi
+sed "s#/var/www#$web#g" etc/camera.conf | sudo tee /etc/raspimjpeg >/dev/null
+sudo ln -sfn /etc/raspimjpeg "$web/raspimjpeg"
+sudo chown -R www-data:www-data "$web"
 
+sudo install -m 440 etc/sudoers.d/RPI_Cam_Web_Interface /etc/sudoers.d/
 sudo usermod -a -G video www-data
-if [ -e /var/www$rpicamdir/uconfig ]; then
-   sudo chown www-data:www-data /var/www$rpicamdir/uconfig
-fi
 
-if [ "$camera_backend" == "picamera2" ]; then
-   # Motion detection is built in. Earlier versions set up the separate motion
-   # program, which uses a lot of CPU and would report motion as well.
-   sudo systemctl disable --now motion.service >/dev/null 2>&1 || true
+# Web server
+if [ -n "$user" ]; then
+   echo "$webpasswd" | sudo htpasswd -i -B -c /usr/local/.htpasswd "$user"
+   sudo chown root:www-data /usr/local/.htpasswd
+   sudo chmod 640 /usr/local/.htpasswd
+   access='\t\tAuthType Basic\n\t\tAuthName "RPi Cam"\n\t\tAuthUserFile /usr/local/.htpasswd\n\t\tRequire valid-user'
 else
-   fn_motion
+   access='\t\tRequire all granted'
 fi
-fn_autostart
+redirect=""
+if [ -n "$path" ]; then
+   redirect="\\tRedirectMatch ^/\$ $path/"
+fi
+sed -e "s#@PORT@#$webport#" -e "s#@WEBDIR@#$web#" -e "s#@ACCESS@#$access#" -e "s#@REDIRECT@#$redirect#" etc/apache2/rpicam.conf |
+   sudo tee /etc/apache2/sites-available/rpicam.conf >/dev/null
+sudo sed -i "0,/^Listen .*/s//Listen $webport/" /etc/apache2/ports.conf
+sudo a2dissite -q 000-default >/dev/null 2>&1
+sudo a2ensite -q rpicam >/dev/null
+sudo apache2ctl configtest || fail "Apache does not accept its settings."
+sudo systemctl restart apache2
 
-if [ -e /var/www$rpicamdir/uconfig ]; then
-   sudo chown www-data:www-data /var/www$rpicamdir/uconfig
+# Services
+sudo install -m 755 bin/rpicam_picamera2.py /usr/local/bin/rpicam-camera
+sudo cp etc/systemd/rpicam-web.service /etc/systemd/system/
+sed "s#@WEBDIR@#$web#g" etc/systemd/rpicam-schedule.service | sudo tee /etc/systemd/system/rpicam-schedule.service >/dev/null
+sudo systemctl daemon-reload
+if [ "$autostart" == "yes" ]; then
+   sudo systemctl enable rpicam-web.service
+else
+   sudo systemctl disable rpicam-web.service
+fi
+./start.sh
+
+# Pan/tilt is optional, so only update it where it is already in use
+if [ -e /etc/systemd/system/rpicam-pantilt.service ]; then
+   ./install_pantilt.sh "$web"
 fi
 
-if [ -e /var/www$rpicamdir/schedule.php ]; then
-   sudo rm /var/www$rpicamdir/schedule.php
+port=""
+if [ "$webport" != "80" ]; then
+   port=":$webport"
 fi
-
-sudo sed -e "s/www/www$rpicamdirEsc/g" www/schedule.php > www/schedule.php.1
-sudo mv www/schedule.php.1 /var/www$rpicamdir/schedule.php
-sudo chown www-data:www-data /var/www$rpicamdir/schedule.php
-
-if [ $# -eq 0 ] || [ "$1" != "q" ]; then
-   fn_reboot
-fi
+echo
+echo "Installed. The camera takes a few seconds to start."
+echo "Web page: http://$(hostname -I | cut -d ' ' -f 1)$port$path/"

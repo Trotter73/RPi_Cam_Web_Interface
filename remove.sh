@@ -22,125 +22,52 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-# Description
-# This script removes the browser-interface to control the RPi Cam. It can be run
-# on any Raspberry Pi with a newly installed raspbian and enabled camera-support.
-# Based on RPI_Cam_WEb_Interface installer by Silvan Melchior
-# Edited by jfarcher to work with github
-# Edited by slabua to support custom installation folder
-# Additions by btidey, miraaz, gigpi
-# Split up and refactored by Bob Tidey 
+# Removes RPi Cam Web Interface. Photos and videos are moved to your home folder.
 
-#Debug enable next 3 lines
-exec 5> remove.txt
-BASH_XTRACEFD="5"
-set -x
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+source ./scripts_common.sh
 
+rpicamdir="html"
+if [ -e config.txt ]; then
+   source ./config.txt
+fi
+set_web_folder
+[ -e "$web/cam_pic.php" ] || fail "RPi Cam isn't in $web."
 
-cd $(dirname $(readlink -f $0))
+read -r -p "Remove RPi Cam Web Interface from $web? (y/N) " answer
+[[ "$answer" == [yY]* ]] || exit 0
 
-# Terminal colors
-color_red="tput setaf 1"
-color_green="tput setaf 2"
-color_reset="tput sgr0"
+./stop.sh
+sudo systemctl disable --now rpicam-web.service rpicam-schedule.service rpicam-pantilt.service >/dev/null 2>&1
+sudo rm -f /etc/systemd/system/rpicam-web.service /etc/systemd/system/rpicam-schedule.service /etc/systemd/system/rpicam-pantilt.service
+sudo systemctl daemon-reload
 
-source ./config.txt
-if [ -z "$camera_backend" ]; then
-   camera_backend="legacy"
+if [ -d "$web/media" ] && [ -n "$(sudo ls -A "$web/media")" ]; then
+   saved="$HOME/rpicam-media-$(date +%Y%m%d-%H%M%S)"
+   sudo mv "$web/media" "$saved" || fail "your photos and videos could not be moved, so $web is still there."
+   sudo chown -R "$(id -u):$(id -g)" "$saved"
+   echo "Your photos and videos are in $saved"
 fi
 
-fn_stop ()
-{ # This is function stop
-        sudo killall raspimjpeg 2>/dev/null
-        sudo pkill -f '[r]picam_picamera2.py' 2>/dev/null
-        sudo pkill -f '[/]usr/bin/raspimjpeg' 2>/dev/null
-        sudo pkill -f '[/]opt/vc/bin/raspimjpeg' 2>/dev/null
-        sudo killall php 2>/dev/null
-        sudo killall motion 2>/dev/null
-        sudo service apache2 stop >dev/null 2>&1
-        sudo service nginx stop >dev/null 2>&1
-        sudo service lighttpd stop >dev/null 2>&1
-        dialog --title 'Stop message' --infobox 'Stopped.' 4 16 ; sleep 2
-}
-
-fn_autostart_disable ()
-{
-  if [ "$camera_backend" == "picamera2" ]; then
-    sudo systemctl disable --now rpicam-web.service rpicam-schedule.service rpicam-pantilt.service >/dev/null 2>&1
-    sudo rm -f /etc/systemd/system/rpicam-{web,schedule,pantilt}.service
-    sudo rm -f /usr/local/bin/rpicam-pantilt /etc/rpicam-pantilt.conf
-    sudo systemctl daemon-reload
-    return
-  fi
-  tmpfile=$(mktemp)
-  sudo sed '/#START/,/#END/d' /etc/rc.local > "$tmpfile" && sudo mv "$tmpfile" /etc/rc.local
-  # Remove to growing plank lines.
-  sudo awk '!NF {if (++n <= 1) print; next}; {n=0;print}' /etc/rc.local > "$tmpfile" && sudo mv "$tmpfile" /etc/rc.local
-			  
-  # Finally we set owners and permissions all files what we changed.
-  sudo chown root:root /etc/rc.local
-  sudo chmod 755 /etc/rc.local
-  sudo chmod 664 ./config.txt
-}
-
-
-fn_apache_default ()
-{
-if [ -e /etc/apache2/sites-available/000-default.conf ]; then
-   adefault="/etc/apache2/sites-available/000-default.conf"
-   subdir="\/html"
-else
-   adefault="/etc/apache2/sites-available/default"
-   subdir=""
+# Take only what the installer and the web page put there.
+for name in $(cd www && ls) media FIFO FIFO1 FIFO_pipan cam.jpg status_mjpeg.txt raspimjpeg uconfig \
+      schedule.json scheduleLog.txt pipan_on pipan_bak.txt; do
+   if [ -e "$web/$name" ] || [ -L "$web/$name" ]; then
+      sudo rm -r "${web:?}/${name:?}"
+   fi
+done
+if [ -n "$rpicamdir" ]; then
+   sudo rmdir "$web" 2>/dev/null || echo "$web has other files in it, so it is still there."
 fi
-tmpfile=$(mktemp)
-webport="80"
-user=""
-passwd=""
-sudo awk '/NameVirtualHost \*:/{c+=1}{if(c==1){sub("NameVirtualHost \\*:.*","NameVirtualHost *:'$webport'",$0)};print}' /etc/apache2/ports.conf > "$tmpfile" && sudo mv "$tmpfile" /etc/apache2/ports.conf
-sudo awk '/Listen/{c+=1}{if(c==1){sub("Listen.*","Listen '$webport'",$0)};print}' /etc/apache2/ports.conf > "$tmpfile" && sudo mv "$tmpfile" /etc/apache2/ports.conf
-sudo awk '/<VirtualHost \*:/{c+=1}{if(c==1){sub("<VirtualHost \\*:.*","<VirtualHost *:'$webport'>",$0)};print}' $adefault > "$tmpfile" && sudo mv "$tmpfile" $adefault
-sudo sed -i "s/DocumentRoot\ \/var\/www\/.*/DocumentRoot\ \/var\/www$subdir/g" $adefault
-sudo awk '/AllowOverride/{c+=1}{if(c==2){sub("AllowOverride.*","AllowOverride None",$0)};print}' /etc/apache2/sites-available/default > "$tmpfile" && sudo mv "$tmpfile" $adefault
-sudo service apache2 restart
-}
 
+sudo rm -f /usr/local/bin/rpicam-camera /usr/local/bin/rpicam-pantilt /etc/rpicam-pantilt.conf
+sudo rm -f /etc/raspimjpeg /etc/raspimjpeg.bak /etc/sudoers.d/RPI_Cam_Web_Interface /usr/local/.htpasswd
+sudo a2dissite -q rpicam >/dev/null 2>&1
+sudo rm -f /etc/apache2/sites-available/rpicam.conf
+sudo sed -i "0,/^Listen .*/s//Listen 80/" /etc/apache2/ports.conf
+sudo a2ensite -q 000-default >/dev/null 2>&1
+sudo systemctl restart apache2
 
-fn_stop
-     
-dialog --title "Uninstall packages!" --backtitle "$backtitle" --yesno "Do You want uninstall webserver and php packages also?" 6 35
-response=$?
-case $response in
-   0) package=('apache2' 'php5' 'libapache2-mod-php5' 'php5-cli' 'php7.3' 'php7.3-cli' 'php7.3-fpm' 'php7.3-common' 'libapache2-mod-php7.3' 'php7.4' 'php7.4-cli' 'php7.4-fpm' 'php7.4-common' 'libapache2-mod-php7.4' 'php8.2' 'php8.2-cli' 'php8.2-fpm' 'php8.2-common' 'libapache2-mod-php8.2' 'php8.4' 'php8.4-cli' 'php8.4-fpm' 'php8.4-common' 'libapache2-mod-php8.4' 'zip' 'nginx' 'lighttpd' 'apache2-utils' 'php5-fpm' 'php5-common' 'php-apc' 'gpac' 'motion' 'libav-tools' 'ffmpeg' 'python3-picamera2' 'python3-pil');;
-   1) package=('zip' 'gpac' 'motion' 'libav-tools' 'ffmpeg' 'python3-picamera2' 'python3-pil');;
-   255) dialog --title 'Uninstall message' --infobox 'Webserver and php packages not uninstalled.' 4 33 ; sleep 2;;
-esac
-for i in "${package[@]}"
-   do
-      if [ $(dpkg-query -W -f='${Status}' "$i" 2>/dev/null | grep -c "ok installed") -eq 1 ]; then
-      sudo apt-get remove -y "$i"
-      fi
-   done
-sudo apt-get autoremove -y	  
-
-if [ ! -d ~/media ]; then
-  mkdir ~/media
-fi
-if [ ! "$rpicamdir" == "" ]; then
-   sudo mv  /var/www/$rpicamdir/media ~/media
-   sudo rm -r /var/www/$rpicamdir
-else
-   sudo mv /var/www/media ~/media
-   sudo rm /var/www/*
-fi
-sudo rm /etc/sudoers.d/RPI_Cam_Web_Interface
-sudo rm /usr/bin/raspimjpeg
-sudo rm /etc/raspimjpeg
-fn_autostart_disable
-
-sudo mv etc/nginx/sites-available/*default* /etc/nginx/sites-available >/dev/null 2>&1
-sudo mv etc/apache2/sites-available/*default* /etc/apache2/sites-available >/dev/null 2>&1
-     
-if [ $(dpkg-query -W -f='${Status}' "apache2" 2>/dev/null | grep -c "ok installed") -eq 1 ]; then
-   fn_apache_default
-fi
+echo
+echo "Removed. Other programs may use the packages it needed, so they are still installed."
+echo "To remove the web server as well: sudo apt purge apache2 php libapache2-mod-php"

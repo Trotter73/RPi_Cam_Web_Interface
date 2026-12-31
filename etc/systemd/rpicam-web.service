@@ -8,7 +8,7 @@ StartLimitIntervalSec=0
 User=www-data
 Group=www-data
 ExecStartPre=+/usr/bin/install -d -o www-data -g www-data -m 777 /dev/shm/mjpeg
-ExecStart=/usr/bin/python3 /usr/bin/raspimjpeg
+ExecStart=/usr/bin/python3 /usr/local/bin/rpicam-camera
 Restart=on-failure
 RestartSec=10
 # Stopping saves any recording in progress, so allow ffmpeg time to finish.

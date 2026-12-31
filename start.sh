@@ -22,49 +22,6 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-# Description
-# This script stops a running RPi_Cam interface
-# Based on RPI_Cam_Web_Interface installer by Silvan Melchior
-# Edited by jfarcher to work with github
-# Edited by slabua to support custom installation folder
-# Additions by btidey, miraaz, gigpi
-# Split up and refactored by Bob Tidey 
+# Starts the camera and the scheduler, or restarts them.
 
-#Debug enable next 3 lines
-exec 5> start.txt
-BASH_XTRACEFD="5"
-set -x
-
-cd $(dirname $(readlink -f $0))
-
-source ./config.txt
-if [ -z "$camera_backend" ]; then
-   camera_backend="legacy"
-fi
-
-fn_stop ()
-{ # This is function stop
-   sudo killall raspimjpeg 2>/dev/null
-   sudo pkill -f '[r]picam_picamera2.py' 2>/dev/null
-   sudo pkill -f '[/]usr/bin/raspimjpeg' 2>/dev/null
-   sudo pkill -f '[/]opt/vc/bin/raspimjpeg' 2>/dev/null
-   sudo killall php 2>/dev/null
-   sudo killall motion 2>/dev/null
-}
-
-#start operation
-if [ "$camera_backend" == "picamera2" ] && [ -e /etc/systemd/system/rpicam-schedule.service ]; then
-   ./stop.sh
-   sudo systemctl start rpicam-web.service
-   exit
-fi
-fn_stop
-sudo mkdir -p /dev/shm/mjpeg
-sudo chown www-data:www-data /dev/shm/mjpeg
-sudo chmod 777 /dev/shm/mjpeg
-sleep 1;sudo su -c 'raspimjpeg > /dev/null &' www-data
-if [ -e /etc/debian_version ]; then
-   sleep 1;sudo su -c "php /var/www/$rpicamdir/schedule.php > /dev/null &" www-data
-else
-   sleep 1;sudo su -c '/bin/bash' -c "php /var/www/$rpicamdir/schedule.php > /dev/null &" www-data
-fi
+sudo systemctl restart rpicam-web.service

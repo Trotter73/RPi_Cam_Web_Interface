@@ -22,67 +22,22 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-# Description
-# This script stops a running RPi_Cam interface
-# Based on RPI_Cam_Web_Interface installer by Silvan Melchior
-# Edited by jfarcher to work with github
-# Edited by slabua to support custom installation folder
-# Additions by btidey, miraaz, gigpi
-# Split up and refactored by Bob Tidey 
-# Stop function expanded by auslaner
+# Stops the camera and the scheduler, along with anything left running by an
+# earlier version.
 
-#Debug enable next 3 lines
-exec 5> stop.txt
-BASH_XTRACEFD="5"
-set -x
-
-cd $(dirname $(readlink -f $0))
-
-source ./config.txt
-if [ -z "$camera_backend" ]; then
-   camera_backend="legacy"
+# In the oldest layout the service ran this script, so stopping it from here
+# would wait for itself.
+if [ -e /etc/systemd/system/rpicam-schedule.service ]; then
+   sudo systemctl stop rpicam-web.service rpicam-schedule.service
 fi
 
-fn_stop()
-{
-    local camera_pattern='^(/usr/bin/)?python3[[:space:]]+/usr/bin/raspimjpeg([[:space:]]|$)'
-
-    # The scheduler service marks an install where systemd runs the camera directly.
-    # Older installs run this script from rpicam-web.service, so must not call back.
-    if [ -e /etc/systemd/system/rpicam-schedule.service ]; then
-        sudo systemctl stop rpicam-web.service rpicam-schedule.service
-    fi
-
-    # Stop processes that might relaunch the camera backend.
-    sudo killall motion 2>/dev/null || true
-    sudo killall php 2>/dev/null || true
-
-    # Stop current and legacy camera backends gracefully.
-    sudo pkill -TERM -f "$camera_pattern" 2>/dev/null || true
-    sudo pkill -TERM -f '[r]picam_picamera2.py' 2>/dev/null || true
-    sudo pkill -TERM -f '[/]opt/vc/bin/raspimjpeg' 2>/dev/null || true
-
-    # Allow Picamera2 to close and release its device handles.
-    for _ in $(seq 1 20); do
-        if ! sudo pgrep -f "$camera_pattern" >/dev/null; then
-            echo "Camera backend stopped."
-            return 0
-        fi
-        sleep 0.25
-    done
-
-    # Force termination only if graceful shutdown did not finish.
-    echo "Camera backend did not stop gracefully; forcing termination."
-    sudo pkill -KILL -f "$camera_pattern" 2>/dev/null || true
-    sleep 0.5
-
-    if sudo pgrep -af "$camera_pattern"; then
-        echo "ERROR: Camera backend was restarted by another process."
-        return 1
-    fi
-
-    echo "Camera backend stopped."
-}
-
-#stop operation
-fn_stop
+leftovers='^([^ ]*/)?(python3|php) ([^ ]*/)?(raspimjpeg|rpicam-camera|rpicam_picamera2\.py|schedule\.php)( |$)'
+if pgrep -f "$leftovers" >/dev/null; then
+   sudo pkill -TERM -f "$leftovers"
+   for _ in $(seq 20); do
+      pgrep -f "$leftovers" >/dev/null || break
+      sleep 0.25
+   done
+   sudo pkill -KILL -f "$leftovers"
+fi
+exit 0

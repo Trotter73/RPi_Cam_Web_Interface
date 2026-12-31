@@ -1,42 +1,56 @@
-Web based interface for controlling the Raspberry Pi Camera, includes motion detection, time lapse, and image and video recording.
-Current version 6.6.26
-All information on the original project can be found here: http://www.raspberrypi.org/forums/viewtopic.php?f=43&t=63276
+RPi Cam Web Interface for Raspberry Pi OS Trixie
+================================================
 
-The wiki page for the original project can be found here:
+A web page for controlling a Raspberry Pi camera: live view, photos, video,
+timelapse, motion detection, a schedule, and optional pan/tilt.
 
-http://elinux.org/RPi-Cam-Web-Interface
+This is a version of [RPi Cam Web Interface](https://github.com/silvanmelchior/RPi_Cam_Web_Interface)
+by Silvan Melchior, Bob Tidey and others, built on
+[redbuttegarden's Trixie version](https://github.com/redbuttegarden/RPi_Cam_Web_Interface).
+It uses Picamera2 in place of the old camera software, and needs Raspberry Pi OS
+Trixie (13) or later. For older systems, use the original.
 
-This includes the installation instructions at the top and full technical details.
-For latest change details see:
+Install
+-------
 
-https://github.com/redbuttegarden/RPi_Cam_Web_Interface/commits/master/
-  
-This version has updates for php8.4 / Trixie. May need further changes for nginx
+Check that the system sees the camera:
 
-Raspberry Pi OS Trixie compatibility
-------------------------------------
+    rpicam-hello --list-cameras
 
-This fork includes initial Raspberry Pi OS Trixie support. On Debian 13 /
-Trixie the installer defaults to:
+Then:
 
-* PHP 8.4 packages.
-* `camera_backend="picamera2"` in `config.txt`.
-* `python3-picamera2`, `python3-pil`, and `ffmpeg` instead of the legacy
-  `gpac` / `MP4Box` package.
-* Two systemd services: `rpicam-web` for the camera and `rpicam-schedule` for
-  the scheduler. Restart both with `sudo systemctl restart rpicam-web`.
+    sudo apt update
+    sudo apt install -y git
+    sudo apt install -y --no-install-recommends python3-picamera2
+    git clone https://github.com/Trotter73/RPi_Cam_Web_Interface.git
+    cd RPi_Cam_Web_Interface
+    ./install.sh
 
-Older Raspberry Pi OS releases continue to default to the legacy
-`raspimjpeg` backend unless `camera_backend` is changed manually.
+The third command is optional. On a Lite system it avoids downloading desktop
+software that isn't needed.
 
-The Picamera2 backend is installed behind the existing `raspimjpeg` command
-name so the web interface, FIFO commands, preview image, status file,
-scheduler, and media gallery remain compatible. Core controls are supported,
-including preview, still images, video recording, timelapse, common image
-settings, and MP4 remuxing with `ffmpeg`. MMAL-specific controls that do not
-map cleanly to Picamera2 are accepted as no-ops and logged.
+The installer asks for the web page's folder and port, whether to start at boot,
+and an optional user and password. It then shows the web page's address. If the
+page can be reached from the internet, set a password.
 
-Hardware testing is currently taking place on a Raspberry Pi Zero W v1.1.
+Scripts and services
+--------------------
+
+| Script | What it does |
+|--------|--------------|
+| `install.sh` | Installs, or changes the settings. `./install.sh q` doesn't ask |
+| `install_pantilt.sh` | Adds pan/tilt for the Pimoroni Pan-Tilt HAT |
+| `update.sh` | Gets the latest version and installs it |
+| `start.sh`, `stop.sh` | Start and stop the camera and scheduler |
+| `remove.sh` | Uninstalls, keeping photos and videos in your home folder |
+
+The camera runs as `rpicam-web`, the scheduler as `rpicam-schedule` and pan/tilt
+as `rpicam-pantilt`. To see how they are doing:
+
+    systemctl status rpicam-web rpicam-schedule
+    journalctl -u rpicam-web -n 40
+
+The camera's own log is `scheduleLog.txt` in the web page's folder.
 
 Pan/tilt
 --------
@@ -76,12 +90,13 @@ you choose a smaller one.
 * A photo pauses the live view for a moment. During a recording, photos are
   taken from the video, so they are the size of the video.
 
-Not supported on Trixie
------------------------
+Not supported
+-------------
 
 The old camera software had features with no direct replacement, so their
 controls have been removed: image and colour effects, video stabilisation, raw
-layer, motion vectors, HDMI preview and the MMAL encoder settings.
+layer, motion vectors, HDMI preview and the MMAL encoder settings. nginx and lighttpd are no longer
+supported either.
 
 Annotation text and zoom don't work yet.
 

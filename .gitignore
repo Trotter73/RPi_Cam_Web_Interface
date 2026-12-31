@@ -1,21 +1,9 @@
 .*.swp      # Vim Files
 *~          # backup files
-
-# Generated text files
-install.txt
-config.txt
-install.txt
-start.txt
-stop.txt
-update.txt
-
-# website config
-etc/nginx/sites-available/default
-
-# settings
-etc/raspimjpeg/raspimjpeg
-
 *.DS_Store
+
+# Settings made by install.sh
+config.txt
 
 # Python
 __pycache__/
