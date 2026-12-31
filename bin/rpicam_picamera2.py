@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import re
@@ -13,13 +14,14 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
 
-BACKEND_VERSION = "patch 2"
+BACKEND_VERSION = "3"
 
 DEFAULT_CONFIG: Dict[str, str] = {
     "annotation": "RPi Cam %Y.%M.%D_%h:%m:%s",
@@ -39,16 +41,16 @@ DEFAULT_CONFIG: Dict[str, str] = {
     "hflip": "false",
     "vflip": "false",
     "width": "512",
-    "quality": "10",
+    "quality": "50",
     "divider": "1",
     "video_width": "1920",
     "video_height": "1080",
     "video_fps": "25",
     "MP4Box": "background",
     "MP4Box_fps": "25",
-    "image_width": "2592",
-    "image_height": "1944",
-    "image_quality": "10",
+    "image_width": "0",
+    "image_height": "0",
+    "image_quality": "85",
     "tl_interval": "30",
     "video_bitrate": "17000000",
     "video_split": "0",
@@ -148,6 +150,9 @@ METERING_MODES = {
 # Picamera2's default preview frame duration limits, in microseconds.
 PREVIEW_FRAME_LIMITS = (100, 83333)
 
+# The hardware H.264 encoder in the Pi Zero to Pi 4 stops at this size.
+MAX_VIDEO_SIZE = (1920, 1080)
+
 
 def parse_bool(value: str) -> bool:
     return str(value).lower() in {"1", "true", "yes", "on"}
@@ -220,6 +225,15 @@ def next_index(media_path: Path, kind: str, count_format: str = "%04d") -> str:
         return f"{value:04d}"
 
 
+def fit_size(width: int, height: int, limit: tuple[int, int]) -> tuple[int, int]:
+    """The requested size, shrunk to fit the limit. 0 means as large as possible."""
+    if width <= 0 or height <= 0:
+        width, height = limit
+    scale = min(1.0, limit[0] / width, limit[1] / height)
+    # The camera needs even numbers.
+    return max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2)
+
+
 def expand_path(pattern: str, index: str, lapse_index: int = 1, now: Optional[datetime] = None) -> Path:
     value = apply_date_tokens(pattern, now)
     value = value.replace("%i", index).replace("%v", index).replace("%t", f"{lapse_index:04d}")
@@ -258,6 +272,13 @@ class CameraAdapter:
     def capture_jpeg(self, path: Path, size: Optional[tuple[int, int]] = None, quality: int = 85) -> None:
         raise NotImplementedError
 
+    def capture_still(self, path: Path, width: int, height: int, quality: int) -> None:
+        raise NotImplementedError
+
+    def describe(self) -> Dict[str, object]:
+        """The camera's name and largest photo and video sizes."""
+        raise NotImplementedError
+
     def start_recording(self, path: Path, width: int, height: int, fps: int, bitrate: int) -> None:
         raise NotImplementedError
 
@@ -290,6 +311,18 @@ class Picamera2Adapter(CameraAdapter):
         self._flips = (False, False)
         self._software_rotation = 0
         self._software_flips = (False, False)
+        self._last_orientation = ""
+
+    def describe(self) -> Dict[str, object]:
+        width, height = self.picam2.sensor_resolution
+        video_width, video_height = fit_size(*MAX_VIDEO_SIZE, (width, height))
+        return {
+            "model": self.picam2.camera_properties.get("Model", "unknown"),
+            "width": width,
+            "height": height,
+            "video_width": video_width,
+            "video_height": video_height,
+        }
 
     def _check_flips(self) -> None:
         """Find any flip the camera refused, so that it can be done in software."""
@@ -297,10 +330,13 @@ class Picamera2Adapter(CameraAdapter):
         actual = self.picam2.camera_config["transform"]
         hflip, vflip = self._flips
         self._software_flips = (hflip != bool(actual.hflip), vflip != bool(actual.vflip))
-        logging.info(
-            "Orientation: wanted hflip=%s vflip=%s, camera gave hflip=%s vflip=%s, software rotation=%s",
-            hflip, vflip, bool(actual.hflip), bool(actual.vflip), self._software_rotation,
+        message = (
+            f"Orientation: wanted hflip={hflip} vflip={vflip}, camera gave hflip={bool(actual.hflip)} "
+            f"vflip={bool(actual.vflip)}, software rotation={self._software_rotation}"
         )
+        if message != self._last_orientation:
+            logging.info(message)
+            self._last_orientation = message
 
     def _transform(self) -> object:
         hflip, vflip = self._flips
@@ -356,10 +392,59 @@ class Picamera2Adapter(CameraAdapter):
         if size:
             resize_jpeg(path, path, size, quality)
 
+    def capture_still(self, path: Path, width: int, height: int, quality: int) -> None:
+        """Take a photo at up to the camera's full size, pausing the preview."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            if not self.picam2.started:
+                raise RuntimeError("Camera is not running")
+            self.picam2.options["quality"] = quality
+            try:
+                if self.recording:
+                    # Changing size would interrupt the video, so use a frame of it.
+                    self.picam2.capture_file(str(path))
+                else:
+                    self._capture_full_size(path, fit_size(width, height, self.picam2.sensor_resolution))
+            finally:
+                self.picam2.options.pop("quality", None)
+            rotation = self._software_rotation
+            hflip, vflip = self._software_flips
+        if rotation or hflip or vflip:
+            turn_jpeg(path, rotation, hflip, vflip, quality)
+
+    def _capture_full_size(self, path: Path, size: tuple[int, int]) -> None:
+        self.picam2.stop()
+        try:
+            while True:
+                try:
+                    config = self.picam2.create_still_configuration(
+                        main={"size": size},
+                        transform=self._transform(),
+                        controls=self._supported_controls(),
+                    )
+                    self.picam2.configure(config)
+                    self._check_flips()
+                    self.picam2.start()
+                    self.picam2.capture_file(str(path))
+                    return
+                except (OSError, MemoryError, RuntimeError) as error:
+                    # Large sensors can need more memory than a small Pi has.
+                    smaller = fit_size(size[0] // 2, size[1] // 2, size)
+                    if smaller[0] < 640:
+                        raise
+                    logging.warning("No photo at %sx%s (%s), trying %sx%s", *size, error, *smaller)
+                    size = smaller
+                    if self.picam2.started:
+                        self.picam2.stop()
+        finally:
+            self._configure_preview()
+
     def start_recording(self, path: Path, width: int, height: int, fps: int, bitrate: int) -> None:
         with self._lock:
             if self.recording:
                 return
+            limits = self.describe()
+            width, height = fit_size(width, height, (limits["video_width"], limits["video_height"]))
             if self.picam2.started:
                 self.picam2.stop()
             config = self.picam2.create_video_configuration(
@@ -425,6 +510,12 @@ class PillowPlaceholderAdapter(CameraAdapter):
         draw.text((12, 12), datetime.now().strftime("%Y-%m-%d %H:%M:%S"), fill=(240, 240, 240))
         image.save(path, "JPEG", quality=quality)
 
+    def capture_still(self, path: Path, width: int, height: int, quality: int) -> None:
+        self.capture_jpeg(path, fit_size(width, height, (2592, 1944)), quality)
+
+    def describe(self) -> Dict[str, object]:
+        return {"model": "placeholder", "width": 2592, "height": 1944, "video_width": 1920, "video_height": 1080}
+
     def start_recording(self, path: Path, width: int, height: int, fps: int, bitrate: int) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.recording_path = path
@@ -442,7 +533,7 @@ class PillowPlaceholderAdapter(CameraAdapter):
         pass
 
 
-def turn_jpeg(path: Path, rotation: int, hflip: bool, vflip: bool) -> None:
+def turn_jpeg(path: Path, rotation: int, hflip: bool, vflip: bool, quality: int = 90) -> None:
     """Flip a JPEG, then turn it clockwise by 0, 90 or 270 degrees."""
     from PIL import Image
 
@@ -458,7 +549,7 @@ def turn_jpeg(path: Path, rotation: int, hflip: bool, vflip: bool) -> None:
         result = result.transpose(Image.Transpose.ROTATE_270)
     elif rotation == 270:
         result = result.transpose(Image.Transpose.ROTATE_90)
-    result.save(path, "JPEG", quality=90, **extra)
+    result.save(path, "JPEG", quality=quality, **extra)
 
 
 def resize_jpeg(source: Path, destination: Path, size: tuple[int, int], quality: int = 85) -> None:
@@ -527,8 +618,8 @@ class BackendState:
         if self.motion:
             prefix += "md_"
         if self.video:
-            return f"{prefix}video" if prefix else "video"
-        return f"{prefix}ready" if prefix else "ready"
+            return f"{prefix}video"
+        return f"{prefix}ready"
 
     def write_status(self) -> None:
         self.status_file.parent.mkdir(parents=True, exist_ok=True)
@@ -543,6 +634,13 @@ class BackendState:
             self.camera.start()
             self.running = True
             self.write_status()
+            self.write_camera_info()
+
+    def write_camera_info(self) -> None:
+        """Tell the web page which camera is fitted and how large it can go."""
+        info = self.camera.describe()
+        logging.info("Camera %(model)s, photos up to %(width)sx%(height)s", info)
+        (self.status_file.parent / "camera.json").write_text(json.dumps(info))
 
     def stop_camera(self) -> None:
         with self.lock:
@@ -570,7 +668,8 @@ class BackendState:
         controls["Brightness"] = (brightness - 50) / 50.0
         controls["Contrast"] = max(0.0, 1.0 + contrast / 100.0)
         controls["Saturation"] = max(0.0, 1.0 + saturation / 100.0)
-        controls["ExposureValue"] = exposure_compensation
+        # The old camera software counted in sixths of a stop.
+        controls["ExposureValue"] = exposure_compensation / 6.0
 
         # 0 is normal sharpening, -100 is none, 100 is strong.
         sharpness = safe_int(self.config.get("sharpness", "0"), 0)
@@ -598,9 +697,9 @@ class BackendState:
         if not self.running or self.video:
             return
         width = safe_int(self.config.get("width", "512"), 512)
-        quality = safe_int(self.config.get("quality", "10"), 10)
+        quality = safe_int(self.config.get("quality", "50"), 50)
         atomic_capture(
-            lambda tmp: self.camera.capture_jpeg(tmp, size=(width, width), quality=max(30, min(95, quality))),
+            lambda tmp: self.camera.capture_jpeg(tmp, size=(width, width), quality=max(5, min(95, quality))),
             self.preview_file,
         )
 
@@ -612,8 +711,7 @@ class BackendState:
         try:
             index = next_index(self.media_path, "i", self.config.get("count_format", "%04d"))
             destination = expand_path(self.config["image_path"], index)
-            quality = safe_int(self.config.get("image_quality", "85"), 85)
-            self.camera.capture_jpeg(destination, quality=max(30, min(95, quality)))
+            self.take_photo(destination)
             make_thumbnail(destination, "i", index)
             self.capture_preview()
             return destination
@@ -621,6 +719,14 @@ class BackendState:
             with self.lock:
                 self.image = False
                 self.write_status()
+
+    def take_photo(self, destination: Path) -> None:
+        self.camera.capture_still(
+            destination,
+            safe_int(self.config.get("image_width", "0"), 0),
+            safe_int(self.config.get("image_height", "0"), 0),
+            max(1, min(100, safe_int(self.config.get("image_quality", "85"), 85))),
+        )
 
     def start_video(self) -> None:
         self.start_camera()
@@ -700,14 +806,21 @@ class BackendState:
     def timelapse_loop(self) -> None:
         batch = next_index(self.media_path, "t", self.config.get("count_format", "%04d"))
         shot = 1
+        next_shot = time.monotonic()
         while self.timelapse and not self.stop_event.is_set():
             destination = expand_path(self.config["lapse_path"], batch, shot)
-            self.camera.capture_jpeg(destination, quality=safe_int(self.config.get("image_quality", "85"), 85))
-            if shot == 1:
-                make_thumbnail(destination, "t", batch)
-            shot += 1
+            try:
+                self.take_photo(destination)
+                if shot == 1:
+                    make_thumbnail(destination, "t", batch)
+                shot += 1
+            except Exception:
+                logging.exception("Timelapse photo failed")
+            # Count from when each photo was due, so slow photos don't add up.
             interval = max(1, safe_int(self.config.get("tl_interval", "30"), 30)) / 10.0
-            self.stop_event.wait(interval)
+            next_shot = max(next_shot + interval, time.monotonic())
+            while self.timelapse and not self.stop_event.is_set() and time.monotonic() < next_shot:
+                self.stop_event.wait(min(0.5, max(0.0, next_shot - time.monotonic())))
 
     def run_macro(self, name: str) -> None:
         if not name:

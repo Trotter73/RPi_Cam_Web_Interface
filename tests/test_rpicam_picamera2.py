@@ -24,6 +24,13 @@ class FakeCamera(rpicam_picamera2.CameraAdapter):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"jpg")
 
+    def capture_still(self, path, width, height, quality):
+        self.still = (width, height, quality)
+        self.capture_jpeg(path)
+
+    def describe(self):
+        return {"model": "fake", "width": 2592, "height": 1944, "video_width": 1920, "video_height": 1080}
+
     def start_recording(self, path, width, height, fps, bitrate):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"h264")
@@ -135,6 +142,13 @@ class Picamera2BackendTests(unittest.TestCase):
             state.handle_command("ag 200 120")
             self.assertFalse(state.camera.controls["AwbEnable"])
             self.assertEqual(state.camera.controls["ColourGains"], (2.0, 1.2))
+
+    def test_sizes_fit_the_camera(self):
+        fit = rpicam_picamera2.fit_size
+        self.assertEqual(fit(0, 0, (4608, 2592)), (4608, 2592))
+        self.assertEqual(fit(2592, 1944, (3280, 2464)), (2592, 1944))
+        self.assertEqual(fit(4056, 3040, (2592, 1944)), (2592, 1942))
+        self.assertEqual(fit(1920, 1080, (1456, 1088)), (1456, 818))
 
     def test_saved_settings_are_applied_at_start_and_cleared_by_reset(self):
         with tempfile.TemporaryDirectory() as tmp:
