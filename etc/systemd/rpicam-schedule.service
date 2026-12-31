@@ -1,0 +1,13 @@
+[Unit]
+Description=RPi Cam Web Interface scheduler
+# Stops and restarts along with the camera.
+PartOf=rpicam-web.service
+After=rpicam-web.service
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=@WEBDIR@
+ExecStart=/usr/bin/php @WEBDIR@/schedule.php
+Restart=on-failure
+RestartSec=10

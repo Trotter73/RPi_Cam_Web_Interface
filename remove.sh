@@ -66,8 +66,9 @@ fn_stop ()
 fn_autostart_disable ()
 {
   if [ "$camera_backend" == "picamera2" ]; then
-    sudo systemctl disable rpicam-web.service >/dev/null 2>&1
-    sudo rm -f /etc/systemd/system/rpicam-web.service
+    sudo systemctl disable --now rpicam-web.service rpicam-schedule.service rpicam-pantilt.service >/dev/null 2>&1
+    sudo rm -f /etc/systemd/system/rpicam-{web,schedule,pantilt}.service
+    sudo rm -f /usr/local/bin/rpicam-pantilt /etc/rpicam-pantilt.conf
     sudo systemctl daemon-reload
     return
   fi

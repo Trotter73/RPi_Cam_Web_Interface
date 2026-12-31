@@ -53,6 +53,11 @@ fn_stop ()
 }
 
 #start operation
+if [ "$camera_backend" == "picamera2" ] && [ -e /etc/systemd/system/rpicam-schedule.service ]; then
+   ./stop.sh
+   sudo systemctl start rpicam-web.service
+   exit
+fi
 fn_stop
 sudo mkdir -p /dev/shm/mjpeg
 sudo chown www-data:www-data /dev/shm/mjpeg

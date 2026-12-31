@@ -324,30 +324,13 @@ sudo chmod 664 /etc/motion/motion.conf
 fn_autostart ()
 {
 if [ "$camera_backend" == "picamera2" ]; then
-   servicefile="/etc/systemd/system/rpicam-web.service"
+   sudo cp etc/systemd/rpicam-web.service /etc/systemd/system/
+   sed "s#@WEBDIR@#/var/www$rpicamdir#g" etc/systemd/rpicam-schedule.service | sudo tee /etc/systemd/system/rpicam-schedule.service >/dev/null
+   sudo systemctl daemon-reload
    if [ "$autostart" == "yes" ]; then
-      install_dir="$(pwd)"
-      sudo bash -c "cat > $servicefile" << EOF
-[Unit]
-Description=RPi Cam Web Interface
-After=network.target
-
-[Service]
-Type=forking
-WorkingDirectory=$install_dir
-ExecStart=$install_dir/start.sh
-ExecStop=$install_dir/stop.sh
-RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target
-EOF
-      sudo systemctl daemon-reload
       sudo systemctl enable rpicam-web.service
    else
       sudo systemctl disable rpicam-web.service >/dev/null 2>&1
-      sudo rm -f "$servicefile"
-      sudo systemctl daemon-reload
    fi
    return
 fi

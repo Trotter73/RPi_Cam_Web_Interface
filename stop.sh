@@ -45,7 +45,13 @@ fi
 
 fn_stop()
 {
-    local camera_pattern='^python3[[:space:]]+/usr/bin/raspimjpeg([[:space:]]|$)'
+    local camera_pattern='^(/usr/bin/)?python3[[:space:]]+/usr/bin/raspimjpeg([[:space:]]|$)'
+
+    # The scheduler service marks an install where systemd runs the camera directly.
+    # Older installs run this script from rpicam-web.service, so must not call back.
+    if [ -e /etc/systemd/system/rpicam-schedule.service ]; then
+        sudo systemctl stop rpicam-web.service rpicam-schedule.service
+    fi
 
     # Stop processes that might relaunch the camera backend.
     sudo killall motion 2>/dev/null || true

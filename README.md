@@ -23,7 +23,8 @@ Trixie the installer defaults to:
 * `camera_backend="picamera2"` in `config.txt`.
 * `python3-picamera2`, `python3-pil`, and `ffmpeg` instead of the legacy
   `gpac` / `MP4Box` package.
-* A systemd autostart unit for the camera service.
+* Two systemd services: `rpicam-web` for the camera and `rpicam-schedule` for
+  the scheduler. Restart both with `sudo systemctl restart rpicam-web`.
 
 Older Raspberry Pi OS releases continue to default to the legacy
 `raspimjpeg` backend unless `camera_backend` is changed manually.
@@ -36,3 +37,10 @@ settings, and MP4 remuxing with `ffmpeg`. MMAL-specific controls that do not
 map cleanly to Picamera2 are accepted as no-ops and logged.
 
 Hardware testing is currently taking place on a Raspberry Pi Zero W v1.1.
+
+Pan/tilt
+--------
+
+For the Pimoroni Pan-Tilt HAT, run `./install_pantilt.sh` after installing.
+Add the web folder if it isn't `/var/www/html`. Settings, including reversed
+directions, are in `/etc/rpicam-pantilt.conf`.
