@@ -194,6 +194,7 @@ div.card.buttons { border-top: 1px solid var(--line); }
 .container-fluid .btn-primary { background: var(--card); border-color: var(--line); color: var(--ink); }
 .container-fluid .btn-primary:hover:enabled { background: var(--card); border-color: var(--soft); color: var(--ink); opacity: 1; }
 .container-fluid .btn[value=save] { background: var(--strong); border-color: var(--strong); color: var(--on-strong); }
+.notice { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--card); }
 #media img, #media video { max-width: 100%; height: auto; border-radius: var(--radius); }
 .container-fluid input[type=text], .container-fluid input[type=number], .container-fluid input:not([type]), .container-fluid select {
   min-height: 36px;

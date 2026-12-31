@@ -6,7 +6,7 @@
    define('BTN_DOWNLOAD', 'Download');
    define('BTN_DELETE', 'Delete');
    define('BTN_DELETE_CONFIRM', 'Are you sure you want to delete this file?');
-   define('BTN_CONVERT', 'Start Convert');
+   define('BTN_CONVERT', 'Make video');
    define('BTN_DELETEALL', 'Delete All');
    define('BTN_DELETEALL_CONFIRM', 'Are you sure you want to delete all items?');
    define('BTN_DELETESEL', 'Delete Selected');
@@ -21,7 +21,6 @@
    define('TXT_THUMB', 'Thumb');
    define('TXT_FILES', 'Files');
    
-   define('CONVERT_CMD', 'convertCmd.txt');
    
    //Set to top or bottom to position controls
    define('CONTROLS_POS', 'top');
@@ -217,32 +216,21 @@
    }
 
    function startVideoConvert($bFile) {
-      global $debugString;
-	  if(checkMediaPath($bFile)) { 
-	    $ft = getFileType($bFile);
-	    $fi = getFileIndex($bFile);
-	    if($ft =='t' && is_numeric($fi)) {
-		  $tFiles = findLapseFiles($bFile);
-		  $tmp = BASE_DIR . '/' . MEDIA_PATH . '/' . $ft . $fi;
-		  if (!file_exists($tmp)) {
-			 mkdir($tmp, 0777, true);
-		  }
-		  $i= 0;
-		  foreach($tFiles as $tFile) {
-			 symlink($tFile, $tmp . '/' . sprintf('i_%05d', $i) . '.jpg');
-			 $i++;
-		  }
-		  $vFile = substr(dataFilename($bFile), 0, -3) . 'mp4';
-		  $fp = fopen(BASE_DIR . '/' . CONVERT_CMD, 'r');
-		  $cmd = trim(fgets($fp));
-		  fclose($fp);
-		  $cmd = "(" . str_replace("i_%05d", "$tmp/i_%05d", $cmd) . " " . BASE_DIR . '/' . MEDIA_PATH . "/$vFile ; rm -rf $tmp;) >/dev/null 2>&1 &";
-		  writeLog("start lapse convert:$cmd");
-		  system($cmd);
-		  copy(MEDIA_PATH . "/$bFile", MEDIA_PATH . '/' . $vFile . '.v' . getFileIndex($bFile) .THUMBNAIL_EXT);
-		  writeLog("Convert finished");
-	    }
-	  }
+      global $notice;
+      $fi = getFileIndex($bFile);
+      if (!checkMediaPath($bFile) || getFileType($bFile) != 't' || !is_numeric($fi)) return;
+      $media = BASE_DIR . '/' . MEDIA_PATH . '/';
+      $vFile = substr(dataFilename($bFile), 0, -3) . 'mp4';
+      $args = array($media . $vFile, $media . $bFile, $media . $vFile . '.v' . $fi . THUMBNAIL_EXT);
+      // It reads the photos' names and then carries on by itself.
+      $cmd = '{ setsid /usr/local/bin/rpicam-timelapse ' . implode(' ', array_map('escapeshellarg', $args)) .
+         ' <&3 >> ' . escapeshellarg(getLogFile()) . ' 2>&1 & } 3<&0';
+      $process = proc_open($cmd, array(0 => array('pipe', 'r')), $pipes);
+      if (!is_resource($process)) return;
+      fwrite($pipes[0], implode("\n", findLapseFiles($bFile)) . "\n");
+      fclose($pipes[0]);
+      proc_close($process);
+      $notice = "Making the video, which can take a while. It appears here when it's ready, so reload the page later.";
    }
 
 
@@ -429,9 +417,6 @@ function diskUsage() {
       echo '</select>';
 	  echo '<br>';
    }
-   $f = fopen(BASE_DIR . '/' . CONVERT_CMD, 'r');
-   $convertCmd = trim(fgets($f));
-   fclose($f);
    $thumbnails = getThumbnails();
 ?>
 <!DOCTYPE html>
@@ -461,6 +446,7 @@ function diskUsage() {
       </header>
 
       <div class="container-fluid">
+      <?php if (!empty($notice)) echo "<p class='notice'>$notice</p>"; ?>
       <form action="preview.php" method="POST">
          <div id='preview' style="display: none; min-height: <?php echo $previewSize ?>px">
             <h1 <?php echo pvDisplayStyle(''); ?>>

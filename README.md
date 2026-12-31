@@ -115,6 +115,17 @@ live view as well. These are replaced in the text:
 The text becomes part of the photo or video and can't be removed afterwards.
 Motion detection ignores that part of the picture when it is on the live view.
 
+Video and timelapse
+-------------------
+
+Recording uses the Pi's hardware H.264 encoder, and ffmpeg then only puts the
+result into an MP4 file, which is quick.
+
+To turn a timelapse into a video, open it under Photos and videos and press
+"Make video". That uses the hardware encoder too, at up to 1920 x 1080 and 25
+photos a second. Reading the photos is still slow on a Pi Zero, so it runs at low
+priority and the video appears when it is finished.
+
 Motion detection
 ----------------
 

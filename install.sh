@@ -107,7 +107,7 @@ if [ -n "$colours" ] && [ -e "$web/css/$colours" ]; then
 fi
 
 # Files that earlier versions installed
-for name in css/es_Modern.css css/es_Night.css motion.php FIFO11 index.html \
+for name in convertCmd.txt css/es_Modern.css css/es_Night.css motion.php FIFO11 index.html \
       uPresetsN-IMX219.html uPresetsN-OV5647.html uPresetsP-IMX219.html uPresetsP-OV5647.html uPresetsv2.html; do
    if [ -e "$web/$name" ]; then
       sudo rm "${web:?}/${name:?}"
@@ -178,6 +178,7 @@ sudo systemctl restart apache2
 
 # Services
 sudo install -m 755 bin/rpicam_picamera2.py /usr/local/bin/rpicam-camera
+sudo install -m 755 bin/rpicam_timelapse.py /usr/local/bin/rpicam-timelapse
 sudo cp etc/systemd/rpicam-web.service /etc/systemd/system/
 sed "s#@WEBDIR@#$web#g" etc/systemd/rpicam-schedule.service | sudo tee /etc/systemd/system/rpicam-schedule.service >/dev/null
 sudo systemctl daemon-reload

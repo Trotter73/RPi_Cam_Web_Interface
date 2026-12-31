@@ -60,7 +60,7 @@ if [ -n "$rpicamdir" ]; then
    sudo rmdir "$web" 2>/dev/null || echo "$web has other files in it, so it is still there."
 fi
 
-sudo rm -f /usr/local/bin/rpicam-camera /usr/local/bin/rpicam-pantilt /etc/rpicam-pantilt.conf
+sudo rm -f /usr/local/bin/rpicam-camera /usr/local/bin/rpicam-timelapse /usr/local/bin/rpicam-pantilt /etc/rpicam-pantilt.conf
 sudo rm -f /etc/raspimjpeg /etc/raspimjpeg.bak /etc/sudoers.d/RPI_Cam_Web_Interface /usr/local/.htpasswd
 sudo a2dissite -q rpicam >/dev/null 2>&1
 sudo rm -f /etc/apache2/sites-available/rpicam.conf
