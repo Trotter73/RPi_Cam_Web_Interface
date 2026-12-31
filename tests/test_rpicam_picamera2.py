@@ -31,7 +31,10 @@ class FakeCamera(rpicam_picamera2.CameraAdapter):
     def describe(self):
         return {"model": "fake", "width": 2592, "height": 1944, "video_width": 1920, "video_height": 1080}
 
-    def start_recording(self, path, width, height, fps, bitrate):
+    def noir_tuning(self):
+        return "fake_noir.json"
+
+    def start_recording(self, path, width, height, fps, playback_fps, bitrate):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"h264")
 
@@ -207,6 +210,24 @@ class Picamera2BackendTests(unittest.TestCase):
                         rpicam_picamera2.turn_jpeg(photo, rotation, hflip, vflip)
                         with Image.open(live) as a, Image.open(photo) as b:
                             self.assertEqual(look(ImageOps.exif_transpose(a)), look(b), (rotation, hflip, vflip))
+
+    def test_noir_tuning_is_kept_by_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.make_state(tmp)
+            restarts = []
+            original = rpicam_picamera2.restart_program
+            rpicam_picamera2.restart_program = lambda: restarts.append(1)
+            try:
+                state.handle_command("ni 1")
+                state.handle_command("ni 1")
+            finally:
+                rpicam_picamera2.restart_program = original
+            self.assertEqual(len(restarts), 1)
+            state.handle_command("br 70")
+            state.handle_command("rs 1")
+            saved = rpicam_picamera2.read_config_file(state.user_config_file)
+            self.assertEqual(saved, {**saved, "noir_tuning": "fake_noir.json"})
+            self.assertNotIn("brightness", saved)
 
     def test_sizes_fit_the_camera(self):
         fit = rpicam_picamera2.fit_size

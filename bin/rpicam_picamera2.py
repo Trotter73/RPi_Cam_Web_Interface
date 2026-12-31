@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
 
-BACKEND_VERSION = "5"
+BACKEND_VERSION = "6"
 
 DEFAULT_CONFIG: Dict[str, str] = {
     "annotation": "RPi Cam %Y.%M.%D_%h:%m:%s",
@@ -36,6 +36,7 @@ DEFAULT_CONFIG: Dict[str, str] = {
     "exposure_compensation": "0",
     "exposure_mode": "auto",
     "white_balance": "auto",
+    "noir_tuning": "",
     "autowbgain_r": "150",
     "autowbgain_b": "150",
     "rotation": "0",
@@ -400,7 +401,13 @@ class CameraAdapter:
         """The camera's name and largest photo and video sizes."""
         raise NotImplementedError
 
-    def start_recording(self, path: Path, width: int, height: int, fps: int, bitrate: int) -> None:
+    def noir_tuning(self) -> str:
+        """The tuning file for this camera without its infrared filter, or ""."""
+        return ""
+
+    def start_recording(
+        self, path: Path, width: int, height: int, fps: int, playback_fps: int, bitrate: int
+    ) -> None:
         raise NotImplementedError
 
     def stop_recording(self) -> None:
@@ -418,7 +425,7 @@ class CameraAdapter:
 
 
 class Picamera2Adapter(CameraAdapter):
-    def __init__(self) -> None:
+    def __init__(self, tuning_file: str = "") -> None:
         from libcamera import Transform
         from picamera2 import MappedArray, Picamera2
         from picamera2.encoders import H264Encoder, MJPEGEncoder
@@ -430,7 +437,7 @@ class Picamera2Adapter(CameraAdapter):
         self._h264_encoder_cls = H264Encoder
         self._mjpeg_encoder_cls = MJPEGEncoder
         self._file_output_cls = FileOutput
-        self.picam2 = Picamera2()
+        self.picam2 = Picamera2(tuning=self._load_tuning(tuning_file))
         self.recording = False
         # Capturing while another thread stops the camera would wait forever.
         self._lock = threading.RLock()
@@ -444,6 +451,23 @@ class Picamera2Adapter(CameraAdapter):
         self._preview_file: Optional[PreviewFile] = None
         self._preview_settings = (512, 50, 1)
         self._preview_stream = "main"
+
+    def _load_tuning(self, name: str) -> Optional[Dict[str, object]]:
+        if not name:
+            return None
+        try:
+            return self._picamera2_cls.load_tuning_file(name)
+        except (OSError, RuntimeError, ValueError) as error:
+            logging.warning("Using the normal camera tuning, not %s: %s", name, error)
+            return None
+
+    def noir_tuning(self) -> str:
+        name = f"{self.picam2.camera_properties.get('Model', 'unknown')}_noir.json"
+        try:
+            self._picamera2_cls.load_tuning_file(name)
+        except (OSError, RuntimeError, ValueError):
+            return ""
+        return name
 
     def set_preview(self, path: Path, width: int, quality: int, divider: int) -> None:
         settings = (max(128, min(1024, width)), max(1, min(100, quality)), max(1, divider))
@@ -507,6 +531,7 @@ class Picamera2Adapter(CameraAdapter):
             "height": height,
             "video_width": video_width,
             "video_height": video_height,
+            "noir": bool(self.noir_tuning()),
         }
 
     def _check_flips(self) -> None:
@@ -612,7 +637,9 @@ class Picamera2Adapter(CameraAdapter):
             # The view is the same as before the photo, so nothing to relearn.
             self._scene = scene
 
-    def start_recording(self, path: Path, width: int, height: int, fps: int, bitrate: int) -> None:
+    def start_recording(
+        self, path: Path, width: int, height: int, fps: int, playback_fps: int, bitrate: int
+    ) -> None:
         with self._lock:
             if self.recording:
                 return
@@ -627,7 +654,9 @@ class Picamera2Adapter(CameraAdapter):
             )
             self.picam2.configure(config)
             self._check_flips()
-            encoder = self._h264_encoder_cls(bitrate=bitrate)
+            # Players go by the rate written in the video itself, which is otherwise
+            # always 30 and can't be corrected when making the MP4.
+            encoder = self._h264_encoder_cls(bitrate=bitrate, framerate=playback_fps, enable_sps_framerate=True)
             output = self._file_output_cls(str(path))
             self.picam2.start_encoder(encoder, output, name="main")
             self._start_with_preview("lores", fps, PREVIEW_FPS_WHILE_RECORDING)
@@ -691,7 +720,9 @@ class PillowPlaceholderAdapter(CameraAdapter):
     def describe(self) -> Dict[str, object]:
         return {"model": "placeholder", "width": 2592, "height": 1944, "video_width": 1920, "video_height": 1080}
 
-    def start_recording(self, path: Path, width: int, height: int, fps: int, bitrate: int) -> None:
+    def start_recording(
+        self, path: Path, width: int, height: int, fps: int, playback_fps: int, bitrate: int
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.recording_path = path
         path.write_bytes(b"")
@@ -960,6 +991,7 @@ class BackendState:
                 safe_int(self.config.get("video_width", "1920"), 1920),
                 safe_int(self.config.get("video_height", "1080"), 1080),
                 safe_int(self.config.get("video_fps", "25"), 25),
+                max(1, safe_int(self.config.get("MP4Box_fps", "25"), 25)),
                 safe_int(self.config.get("video_bitrate", "17000000"), 17000000),
             )
             self.video = True
@@ -1113,11 +1145,17 @@ class BackendState:
             self.save_config()
         elif code == "rs":
             self.user_config_file.unlink(missing_ok=True)
-            self.config = dict(self.base_config)
+            # Which camera is fitted isn't a setting to be reset.
+            noir_tuning = self.config.get("noir_tuning", "")
+            self.config = dict(self.base_config, noir_tuning=noir_tuning)
+            if noir_tuning:
+                self.save_config()
             self.set_motion(parse_bool(self.config.get("motion_detection", "false")))
             self.update_orientation()
             self.update_controls()
             self.update_preview()
+        elif code == "ni" and args:
+            self.set_noir(args[0] == "1")
         elif code == "sc":
             logging.info("Rescan command accepted")
         elif code == "sy":
@@ -1130,6 +1168,19 @@ class BackendState:
             logging.info("Unsupported Picamera2 command accepted as no-op: %s", command)
         else:
             logging.warning("Unknown command: %s", command)
+
+    def set_noir(self, enabled: bool) -> None:
+        tuning = self.camera.noir_tuning() if enabled else ""
+        if enabled and not tuning:
+            logging.warning("There is no tuning for this camera without an infrared filter")
+        if tuning == self.config.get("noir_tuning", ""):
+            return
+        self.config["noir_tuning"] = tuning
+        self.save_config()
+        # The camera software reads its tuning only once, so start afresh.
+        logging.info("Restarting to change the camera tuning")
+        self.stop_camera()
+        restart_program()
 
     def save_config(self) -> None:
         write_user_config(self.config, self.user_config_file)
@@ -1178,10 +1229,14 @@ def fifo_loop(state: BackendState) -> None:
                     state.status_file.write_text("Error: command failed")
 
 
-def build_camera_adapter(use_placeholder: bool = False) -> CameraAdapter:
+def restart_program() -> None:
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+
+def build_camera_adapter(use_placeholder: bool = False, tuning_file: str = "") -> CameraAdapter:
     if use_placeholder:
         return PillowPlaceholderAdapter()
-    return Picamera2Adapter()
+    return Picamera2Adapter(tuning_file)
 
 
 def configure_logging(log_path: Path) -> None:
@@ -1209,7 +1264,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     config = load_config([Path(args.config), user_config])
     configure_logging(Path(config.get("log_file", DEFAULT_CONFIG["log_file"])))
     logging.info("Picamera2 backend %s starting, pid %s, settings from %s", BACKEND_VERSION, os.getpid(), user_config)
-    state = BackendState(config=config, camera=build_camera_adapter(args.placeholder_camera), base_config=base_config)
+    camera = build_camera_adapter(args.placeholder_camera, config.get("noir_tuning", ""))
+    state = BackendState(config=config, camera=camera, base_config=base_config)
 
     def stop(_signum: int, _frame: object) -> None:
         # Waiting on the FIFO resumes after a signal handler returns, so leave by

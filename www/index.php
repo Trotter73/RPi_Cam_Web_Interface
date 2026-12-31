@@ -296,6 +296,11 @@
                      selectRow('White balance', 'wb', 'white_balance', $options_wb);
                      row('Manual colour', "<input type='number' id='ag_r' min='0' aria-label='Red gain' value='" . configValue('autowbgain_r', 150) . "' onchange='set_ag()'>" .
                         "<input type='number' id='ag_b' min='0' aria-label='Blue gain' value='" . configValue('autowbgain_b', 150) . "' onchange='set_ag()'>", 'Red and blue, when white balance is Off');
+                     if (!empty($camera['noir'])) {
+                        $noir = configValue('noir_tuning') != '';
+                        row('<label for="noir">Camera type</label>', '<select id="noir" onchange="send_cmd(\'ni \' + this.value)"><option value="0">Normal</option>' .
+                           '<option value="1"' . ($noir ? ' selected' : '') . '>NoIR (no infrared filter)</option></select>', 'Choose NoIR if daylight looks purple');
+                     }
                      selectRow('Rotate', 'ro', 'rotation', $options_ro);
                      selectRow('Flip', 'fl', 'flip', $options_fl);
                      if (file_exists("pilight_on")) pilight_controls();

@@ -70,6 +70,9 @@ you choose a smaller one.
   tested on every Pi. A Pi Zero has 512 MB of memory, which may not be enough
   for the 12 megapixel cameras. If a photo doesn't fit, a half-size one is
   taken instead and the log says so.
+* Cameras without an infrared filter, often sold as NoIR or night vision, look
+  purple in daylight. Set Camera type to NoIR under Picture. Colours will still
+  not be as true as with a normal camera.
 * A photo pauses the live view for a moment. During a recording, photos are
   taken from the video, so they are the size of the video.
 
