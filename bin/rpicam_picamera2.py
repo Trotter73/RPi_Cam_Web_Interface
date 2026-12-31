@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
 
-BACKEND_VERSION = "6"
+BACKEND_VERSION = "7"
 
 DEFAULT_CONFIG: Dict[str, str] = {
     "annotation": "RPi Cam %Y.%M.%D_%h:%m:%s",
@@ -1264,7 +1264,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     config = load_config([Path(args.config), user_config])
     configure_logging(Path(config.get("log_file", DEFAULT_CONFIG["log_file"])))
     logging.info("Picamera2 backend %s starting, pid %s, settings from %s", BACKEND_VERSION, os.getpid(), user_config)
-    camera = build_camera_adapter(args.placeholder_camera, config.get("noir_tuning", ""))
+    try:
+        camera = build_camera_adapter(args.placeholder_camera, config.get("noir_tuning", ""))
+    except Exception:
+        # systemd tries again shortly.
+        logging.exception("The camera could not be opened")
+        status_file = Path(config["status_file"])
+        status_file.parent.mkdir(parents=True, exist_ok=True)
+        status_file.write_text("Error: no camera found")
+        return 1
     state = BackendState(config=config, camera=camera, base_config=base_config)
 
     def stop(_signum: int, _frame: object) -> None:

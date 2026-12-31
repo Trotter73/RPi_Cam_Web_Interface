@@ -297,7 +297,7 @@
          }
          echo "<tr class='$class'>";
          if ($row == $d) {
-            echo '<td style = "background-color: LightGreen;">';
+            echo '<td style = "background-color: light-dark(#a9dcbc, #24573a);">';
          } else {
             echo '<td>';
          }
@@ -312,9 +312,9 @@
 			echo "<input type='checkbox' name='" . SCHEDULE_DAYS . "[$row][]' value=$dy" . ($dayExists && in_array($dy, $days[$row]) ? " checked" : "") . "/>"; 
 		 }
 		 echo '</td>';
-         echo "<td><input type='text' autocomplete='off' size='24' name='" . SCHEDULE_COMMANDSON . "[]' value='" . htmlspecialchars($cmdsOn[$row], ENT_QUOTES) . "'/>&nbsp;&nbsp;</td>";
-         echo "<td><input type='text' autocomplete='off' size='24' name='" . SCHEDULE_COMMANDSOFF . "[]' value='" . htmlspecialchars($cmdsOff[$row], ENT_QUOTES) . "'/>&nbsp;&nbsp;</td>";
-         echo "<td><input type='text' autocomplete='off' size='24' name='" . SCHEDULE_MODES . "[]' value='" . htmlspecialchars($modes[$row], ENT_QUOTES) . "'/>&nbsp;&nbsp;</td>";
+         echo "<td><input type='text' autocomplete='off' size='24' name='" . SCHEDULE_COMMANDSON . "[]' value='" . htmlspecialchars($cmdsOn[$row] ?? "", ENT_QUOTES) . "'/>&nbsp;&nbsp;</td>";
+         echo "<td><input type='text' autocomplete='off' size='24' name='" . SCHEDULE_COMMANDSOFF . "[]' value='" . htmlspecialchars($cmdsOff[$row] ?? "", ENT_QUOTES) . "'/>&nbsp;&nbsp;</td>";
+         echo "<td><input type='text' autocomplete='off' size='24' name='" . SCHEDULE_MODES . "[]' value='" . htmlspecialchars($modes[$row] ?? "", ENT_QUOTES) . "'/>&nbsp;&nbsp;</td>";
          echo '</tr>';
       }
       echo '</table>';
