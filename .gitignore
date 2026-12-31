@@ -16,3 +16,6 @@ etc/nginx/sites-available/default
 etc/raspimjpeg/raspimjpeg
 
 *.DS_Store
+
+# Python
+__pycache__/
