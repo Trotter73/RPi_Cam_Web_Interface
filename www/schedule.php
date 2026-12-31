@@ -334,27 +334,20 @@
       echo '<!DOCTYPE html>';
       echo '<html>';
          echo '<head>';
-            echo '<meta name="viewport" content="width=550, initial-scale=1">';
+            echo '<meta name="viewport" content="width=device-width, initial-scale=1">';
             echo '<title>' . CAM_STRING . ' Schedule</title>';
             echo '<link rel="stylesheet" href="css/style_minified.css" />';
+            echo '<link rel="stylesheet" href="css/rpicam.css" />';
             echo '<link rel="stylesheet" href="' . getStyle() . '" />';
             echo '<script src="js/style_minified.js"></script>';
             echo '<script src="js/script.js"></script>';
          echo '</head>';
          echo '<body onload="schedule_rows()">';
-            echo '<div class="navbar navbar-inverse navbar-fixed-top" role="navigation">';
-               echo '<div class="container">';
-                  echo '<div class="navbar-header">';
-                     if ($showLog) {
-                        echo '<a class="navbar-brand" href="schedule.php">';
-                     } else {
-                        echo '<a class="navbar-brand" href="' . ROOT_PHP . '">';
-                     }
-                     echo '<span class="glyphicon glyphicon-chevron-left"></span>Back - ' . CAM_STRING . '</a>';
-                  echo '</div>';
-               echo '</div>';
-            echo '</div>';
-          
+            echo '<header class="topbar">';
+               if ($showLog) echo '<a href="schedule.php">&larr; Schedule</a>';
+               else echo '<a href="' . ROOT_PHP . '">&larr; Live view</a>';
+               echo '<h1>' . ($showLog ? 'Log' : 'Schedule') . ' <span>on ' . HOST_NAME . '</span></h1>';
+            echo '</header>';
             echo '<div class="container-fluid">';
                echo '<form action="schedule.php" method="POST">';
                   if ($debugString) echo $debugString . "<br>";

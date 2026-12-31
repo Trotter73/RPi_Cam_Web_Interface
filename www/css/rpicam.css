@@ -1,0 +1,234 @@
+/* Look of every page. The es_*.css files only choose light or dark. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#eef0f1, #14171a);
+  --card: light-dark(#ffffff, #1e2327);
+  --ink: light-dark(#1b2226, #e6eaec);
+  --soft: light-dark(#5a666d, #9aa6ad);
+  --line: light-dark(#d5dade, #343b41);
+  --field: light-dark(#ffffff, #14181b);
+  --strong: light-dark(#1b2226, #e6eaec);
+  --on-strong: light-dark(#ffffff, #14171a);
+  --accent: light-dark(#1b6b8f, #6db9da);
+  --live: light-dark(#1f7a45, #5cc98a);
+  --busy: #c62f2f;
+  --bad-text: light-dark(#a82323, #ff9c94);
+  --radius: 8px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Top bar */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 12px 20px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+.topbar h1 { margin: 0; font-size: 18px; font-weight: 650; }
+.topbar h1 span { color: var(--soft); font-weight: 400; }
+.camera { color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
+.status { margin-left: auto; font-size: 14px; font-weight: 600; }
+.status::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--soft);
+}
+.status.good::before { background: var(--live); }
+.status.busy::before { background: var(--busy); }
+.status.bad { color: var(--bad-text); }
+.status.bad::before { background: var(--busy); }
+
+/* Page layout: the picture first, the controls beside or below it */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 20px;
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 20px;
+  align-items: start;
+}
+.view { position: sticky; top: 20px; }
+.side, .settings { display: grid; gap: 12px; }
+
+.picture { overflow: hidden; border-radius: var(--radius); background: #000; }
+.picture img { display: block; width: 100%; max-height: calc(100vh - 170px); object-fit: contain; cursor: zoom-in; }
+#background { position: fixed; inset: 0; background: #000; z-index: 10; }
+img.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  object-fit: contain;
+  cursor: zoom-out;
+}
+
+/* Buttons */
+button, .btn, input[type=button], input[type=submit] {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 550;
+  text-align: center;
+  text-decoration: none;
+  text-shadow: none;
+  cursor: pointer;
+}
+button:hover:enabled, .btn:hover:enabled, a.btn:hover, input[type=button]:hover:enabled { border-color: var(--soft); background: var(--card); color: var(--ink); }
+button:disabled, .btn:disabled, input[type=button]:disabled { opacity: .5; cursor: not-allowed; }
+.btn.btn-primary { background: var(--strong); border-color: var(--strong); color: var(--on-strong); }
+.btn.btn-primary:hover:enabled { background: var(--strong); color: var(--on-strong); opacity: .88; }
+.btn-danger, .btn.btn-danger, .btn-danger:hover:enabled { background: transparent; border-color: currentColor; color: var(--bad-text); }
+.btn.active, .btn.active:hover:enabled { background: var(--busy); border-color: var(--busy); color: #fff; opacity: 1; }
+.quiet { background: transparent; border-color: transparent; color: var(--soft); }
+
+.capture { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.capture .btn { min-height: 46px; padding: 10px 18px; }
+.capture .quiet { margin-left: auto; }
+
+/* Cards */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.card > h2, .card > summary { margin: 0; padding: 12px 16px; font-size: 16px; font-weight: 650; line-height: 1.4; }
+.card > summary { display: flex; justify-content: space-between; align-items: center; cursor: pointer; list-style: none; }
+.card > summary::-webkit-details-marker { display: none; }
+.card > summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border: solid var(--soft);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translate(-2px, -2px);
+}
+.card[open] > summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
+
+.links { display: flex; }
+.links a { flex: 1; padding: 12px 8px; text-align: center; font-weight: 550; text-decoration: none; }
+.links a + a { border-left: 1px solid var(--line); }
+
+/* One setting per row */
+.row { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 12px; align-items: center; margin: 0; padding: 9px 16px; border-top: 1px solid var(--line); }
+.row::before, .row::after { content: none; }
+.label { display: block; padding: 0; color: inherit; font-size: 15px; font-weight: 400; text-align: left; white-space: normal; }
+.label label { margin: 0; font-weight: 400; }
+.label small { display: block; color: var(--soft); font-size: 13px; line-height: 1.35; }
+.field { display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--soft); }
+.field input, .field select {
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
+.field select { width: 100%; }
+.row.wide { grid-template-columns: minmax(0, 1fr); }
+.field input[type=number] { width: 118px; text-align: right; font-variant-numeric: tabular-nums; }
+.field input[type=number]:not(:only-child) { width: 84px; }
+.field input[type=text] { flex: 1; }
+.field input[type=range] { flex: 1; min-height: 26px; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.field output { width: 36px; padding: 0; color: var(--ink); font-size: 15px; text-align: right; font-variant-numeric: tabular-nums; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+div.card.buttons { border-top: 1px solid var(--line); }
+.about { margin: 0; padding: 0 16px 14px; color: var(--soft); font-size: 14px; }
+
+/* Pan and tilt */
+.pad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 48px); justify-content: center; gap: 4px; padding: 0 16px 16px; }
+.pad button { padding: 0; touch-action: manipulation; }
+.pad svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+.pad button.active, .pad button.active:hover:enabled { background: var(--accent); border-color: var(--accent); color: var(--card); }
+.pad-up { grid-area: 1 / 2; }
+.pad-left { grid-area: 2 / 1; }
+.pad-right { grid-area: 2 / 3; }
+.pad-down { grid-area: 3 / 2; }
+.pad-left svg { transform: rotate(-90deg); }
+.pad-right svg { transform: rotate(90deg); }
+.pad-down svg { transform: rotate(180deg); }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 12px 20px; }
+  .view { position: static; }
+  .picture { margin: 0 -12px; border-radius: 0; }
+  .picture img { max-height: 70vh; }
+  .capture { display: grid; grid-template-columns: 1fr 1fr; }
+  .capture .btn { width: 100%; margin: 0; padding: 10px 8px; }
+  .topbar { padding: 10px 12px; }
+}
+
+/* Gallery and schedule pages, which still use Bootstrap underneath */
+.container-fluid { padding: 16px 20px; }
+.container-fluid .container-fluid { padding: 0 0 16px; }
+.container-fluid h1 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; font-size: 20px; font-weight: 650; }
+.container-fluid h1 br { display: none; }
+.btn { box-shadow: none; }
+.container-fluid .btn { font-size: 15px; }
+.container-fluid .btn-primary { background: var(--card); border-color: var(--line); color: var(--ink); }
+.container-fluid .btn-primary:hover:enabled { background: var(--card); border-color: var(--soft); color: var(--ink); opacity: 1; }
+.container-fluid .btn[value=save] { background: var(--strong); border-color: var(--strong); color: var(--on-strong); }
+#media img, #media video { max-width: 100%; height: auto; border-radius: var(--radius); }
+.container-fluid input[type=text], .container-fluid input[type=number], .container-fluid input:not([type]), .container-fluid select {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  text-align: left;
+}
+fieldset.fileicon {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0 10px 12px 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  font-size: 14px;
+  vertical-align: top;
+}
+fieldset.fileicon img { max-width: 100%; border-radius: 4px; }
+legend.fileicon { width: 100%; margin: 0 0 6px; border: 0; color: var(--soft); font-size: 14px; }
+button.fileicondelete { min-height: 0; padding: 0; vertical-align: middle; }
+.settingsTable { width: 100%; max-width: 1100px; margin: 0 auto 16px; border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); text-align: left; }
+@media (max-width: 1250px) { .settingsTable { display: block; overflow-x: auto; } }
+.settingsTable th, .settingsTable td { padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); }
+.settingsTable tr:last-child td { border-bottom: 0; }
+.panel, .panel-default > .panel-heading, .panel-default > .panel-heading + .panel-collapse .panel-body { background: var(--card); border-color: var(--line); color: var(--ink); box-shadow: none; }
+progress { accent-color: var(--accent); }
+@media (max-width: 900px) {
+  .container-fluid { padding: 14px 12px; }
+  .container-fluid .container-fluid .btn { margin: 0 4px 8px 0; }
+  form > .settingsTable:first-of-type, form > .settingsTable:first-of-type tbody { display: block; }
+  form > .settingsTable:first-of-type tr { display: grid; grid-template-columns: 42% 58%; align-items: center; }
+  form > .settingsTable:first-of-type th { display: none; }
+  form > .settingsTable:first-of-type td { overflow-wrap: anywhere; border-bottom: 0; padding: 6px 12px; }
+}

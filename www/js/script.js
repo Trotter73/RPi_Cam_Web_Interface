@@ -97,49 +97,51 @@ function schedule_rows() {
       rows[i].style.display = fixed;
 }
 
-function set_preset(value) {
-  var values = value.split(" ");
-  document.getElementById("video_width").value = values[0];
-  document.getElementById("video_height").value = values[1];
-  document.getElementById("video_fps").value = values[2];
-  document.getElementById("MP4Box_fps").value = values[3];
-  document.getElementById("image_width").value = values[4];
-  document.getElementById("image_height").value = values[5];
-  document.getElementById("fps_divider").value = values[6];
-  
+function show_value(input) {
+  input.nextElementSibling.textContent = input.value;
+}
+
+function send_value(cmd, input, scale) {
+  if (input.value === "" || !input.checkValidity()) {
+    input.reportValidity();
+    return;
+  }
+  send_cmd(cmd + " " + Math.round(input.value * scale));
+}
+
+function reset_value(cmd, input) {
+  input.value = input.getAttribute("data-default");
+  show_value(input);
+  send_value(cmd, input, 1);
+}
+
+// kind is "image" or "video"
+function set_size(select, kind) {
+  if (select.value == "") return;
+  var size = select.value.split(" ");
+  document.getElementById(kind + "_width").value = size[0];
+  document.getElementById(kind + "_height").value = size[1];
   set_res();
+}
+
+// Show the matching size in the list, or "Custom"
+function match_size(select_id, kind) {
+  var select = document.getElementById(select_id);
+  select.value = document.getElementById(kind + "_width").value + " " + document.getElementById(kind + "_height").value;
+  if (select.selectedIndex < 0) select.value = "";
 }
 
 function set_res() {
   send_cmd("px " + document.getElementById("video_width").value + " " + document.getElementById("video_height").value + " " + document.getElementById("video_fps").value + " " + document.getElementById("MP4Box_fps").value + " " + document.getElementById("image_width").value + " " + document.getElementById("image_height").value + " " + document.getElementById("fps_divider").value);
   update_preview_delay();
   updatePreview(true);
-}
-
-function set_ce() {
-  send_cmd("ce " + document.getElementById("ce_en").value + " " + document.getElementById("ce_u").value + " " + document.getElementById("ce_v").value);
-
+  match_size("photo_size", "image");
+  match_size("video_size", "video");
 }
 
 function set_preview() {
   send_cmd("pv " + document.getElementById("quality").value + " " + document.getElementById("width").value + " " + document.getElementById("divider").value);
   update_preview_delay();
-}
-
-function set_encoding() {
-  send_cmd("qp " + document.getElementById("minimise_frag").value + " " + document.getElementById("initial_quant").value + " " + document.getElementById("encode_qp").value);
-}
-
-function set_roi() {
-  send_cmd("ri " + document.getElementById("roi_x").value + " " + document.getElementById("roi_y").value + " " + document.getElementById("roi_w").value + " " + document.getElementById("roi_h").value);
-}
-
-function set_at() {
-  send_cmd("at " + document.getElementById("at_en").value + " " + document.getElementById("at_y").value + " " + document.getElementById("at_u").value + " " + document.getElementById("at_v").value);
-}
-
-function set_ac() {
-  send_cmd("ac " + document.getElementById("ac_en").value + " " + document.getElementById("ac_y").value + " " + document.getElementById("ac_u").value + " " + document.getElementById("ac_v").value);
 }
 
 function set_ag() {
@@ -200,8 +202,6 @@ var halted = 0;
 var previous_halted = 99;
 var mjpeg_mode = 0;
 var preview_delay = 0;
-var btn_class_p = "btn btn-primary"
-var btn_class_a = "btn btn-warning"
 
 function reload_img () {
   if(!halted) mjpeg_img.src = "cam_pic.php?time=" + new Date().getTime() + "&pDelay=" + preview_delay;
@@ -250,145 +250,57 @@ else {
   ajax_status = new ActiveXObject("Microsoft.XMLHTTP");
 }
 
-function setButtonState(btn_id, disabled, value, cmd=null) {
-  btn = document.getElementById(btn_id);
+function setButtonState(btn_id, disabled, value, cmd, active) {
+  var btn = document.getElementById(btn_id);
+  if (!btn) return;
   btn.disabled = disabled;
   btn.value = value;
-  if (cmd !== null) btn.onclick = function() {send_cmd(cmd);};
+  btn.classList.toggle("active", !!active);
+  btn.onclick = function() {send_cmd(cmd);};
+}
+
+function show_status(text, kind) {
+  var pill = document.getElementById("status");
+  if (!pill) return;
+  pill.textContent = text;
+  pill.className = "status " + kind;
+}
+
+// The status is "halted", "image", or "ready" or "video" with "tl_" in front
+// during a timelapse and "md_" during motion detection.
+function show_state(state) {
+  if (state.substr(0, 5) == "Error") {
+    show_status(state, "bad");
+    return;
+  }
+  var photo = state == "image";
+  var video = /video$/.test(state);
+  var timelapse = /^tl_|^timelapse$/.test(state);
+  halted = state == "halted" ? 1 : 0;
+  var idle = !halted && !photo;
+
+  setButtonState("image_button", !idle || timelapse, photo ? "Taking photo" : "Take photo", "im", photo);
+  setButtonState("video_button", !idle, video ? "Stop recording" : "Record video", video ? "ca 0" : "ca 1", video);
+  setButtonState("timelapse_button", !idle, timelapse ? "Stop timelapse" : "Start timelapse", timelapse ? "tl 0" : "tl 1", timelapse);
+  setButtonState("halt_button", photo || video || timelapse, halted ? "Start camera" : "Stop camera", halted ? "ru 1" : "ru 0", false);
+
+  if (halted) show_status("Camera off", "off");
+  else if (video) show_status(timelapse ? "Recording and timelapse" : "Recording", "busy");
+  else if (timelapse) show_status("Timelapse running", "busy");
+  else if (photo) show_status("Taking photo", "busy");
+  else show_status("Live", "good");
 }
 
 ajax_status.onreadystatechange = function() {
-  if(ajax_status.readyState == 4 && ajax_status.status == 200) {
-
-    if(ajax_status.responseText == "ready") {
-      setButtonState("video_button", false, "record video start", "ca 1");
-      setButtonState("image_button", false, "record image", "im");
-      setButtonState("timelapse_button", false, "timelapse start", "tl 1");
-      setButtonState("md_button", false, "motion detection start", "md 1");
-      setButtonState("halt_button", false, "stop camera", "ru 0");
-      document.getElementById("preview_select").disabled = false;
-      document.getElementById("video_button").className = btn_class_p;
-      document.getElementById("timelapse_button").className = btn_class_p;
-      document.getElementById("md_button").className = btn_class_p;
-      document.getElementById("image_button").className = btn_class_p;
-      halted = 0;
-    }
-    else if(ajax_status.responseText == "md_ready") {
-      setButtonState("video_button", true, "record video start");
-      setButtonState("image_button", false, "record image", "im");
-      setButtonState("timelapse_button", false, "timelapse start", "tl 1");
-      setButtonState("md_button", false, "motion detection stop", "md 0");
-      setButtonState("halt_button", true, "stop camera");
-      document.getElementById("preview_select").disabled = false;
-      document.getElementById("video_button").className = btn_class_p;
-      document.getElementById("timelapse_button").className = btn_class_p;
-      document.getElementById("md_button").className = btn_class_a;
-      document.getElementById("image_button").className = btn_class_p;
-      halted = 0;
-    }
-    else if(ajax_status.responseText == "timelapse") {
-      setButtonState("video_button", false, "record video start", "ca 1");
-      setButtonState("image_button", true, "record image");
-      setButtonState("timelapse_button", false, "timelapse stop", "tl 0");
-      setButtonState("md_button", true, "motion detection start");
-      setButtonState("halt_button", true, "stop camera");
-      document.getElementById("preview_select").disabled = false;
-      document.getElementById("video_button").className = btn_class_p;
-      document.getElementById("timelapse_button").className = btn_class_a;
-      document.getElementById("md_button").className = btn_class_p;
-      document.getElementById("image_button").className = btn_class_p;
-    }
-    else if(ajax_status.responseText == "tl_md_ready") {
-      setButtonState("video_button", true, "record video start");
-      setButtonState("image_button", false, "record image", "im");
-      setButtonState("timelapse_button", false, "timelapse stop", "tl 0");
-      setButtonState("md_button", false, "motion detection stop", "md 0");
-      setButtonState("halt_button", true, "stop camera");
-      document.getElementById("preview_select").disabled = false;
-      document.getElementById("video_button").className = btn_class_p;
-      document.getElementById("timelapse_button").className = btn_class_a;
-      document.getElementById("md_button").className = btn_class_a;
-      document.getElementById("image_button").className = btn_class_p;
-      halted = 0;
-    }
-    else if(ajax_status.responseText == "video") {
-      setButtonState("video_button", false, "record video stop", "ca 0");
-      setButtonState("image_button", false, "record image", "im");
-      setButtonState("timelapse_button", false, "timelapse start", "tl 1");
-      setButtonState("md_button", true, "motion detection start");
-      setButtonState("halt_button", true, "stop camera");
-      document.getElementById("preview_select").disabled = true;
-      document.getElementById("video_button").className = btn_class_a;
-      document.getElementById("timelapse_button").className = btn_class_p;
-      document.getElementById("md_button").className = btn_class_p;
-      document.getElementById("image_button").className = btn_class_p;
-    }
-    else if(ajax_status.responseText == "md_video") {
-      setButtonState("video_button", true, "record video stop");
-      setButtonState("image_button", false, "record image", "im");
-      setButtonState("timelapse_button", false, "timelapse start", "tl 1");
-      setButtonState("md_button", true, "recording video...");
-      setButtonState("halt_button", true, "stop camera");
-      document.getElementById("preview_select").disabled = true;
-      document.getElementById("video_button").className = btn_class_a;
-      document.getElementById("timelapse_button").className = btn_class_p;
-      document.getElementById("md_button").className = btn_class_a;
-      document.getElementById("image_button").className = btn_class_p;
-    }
-    else if(ajax_status.responseText == "tl_video") {
-      setButtonState("video_button", false, "record video stop", "ca 0");
-      setButtonState("image_button", true, "record image");
-      setButtonState("timelapse_button", false, "timelapse stop", "tl 0");
-      setButtonState("md_button", true, "motion detection start");
-      setButtonState("halt_button", true, "stop camera");
-      document.getElementById("preview_select").disabled = false;
-      document.getElementById("video_button").className = btn_class_a;
-      document.getElementById("timelapse_button").className = btn_class_a;
-      document.getElementById("md_button").className = btn_class_p;
-      document.getElementById("image_button").className = btn_class_p;
-    }
-    else if(ajax_status.responseText == "tl_md_video") {
-      setButtonState("video_button", false, "record video stop", "ca 0");
-      setButtonState("image_button", true, "record image");
-      setButtonState("timelapse_button", false, "timelapse stop", "tl 0");
-      setButtonState("md_button", true, "recording video...");
-      setButtonState("halt_button", true, "stop camera");
-      document.getElementById("preview_select").disabled = false;
-      document.getElementById("video_button").className = btn_class_a;
-      document.getElementById("timelapse_button").className = btn_class_a;
-      document.getElementById("md_button").className = btn_class_a;
-      document.getElementById("image_button").className = btn_class_p;
-    }
-    else if(ajax_status.responseText == "image") {
-      setButtonState("video_button", true, "record video start");
-      setButtonState("image_button", true, "recording image");
-      setButtonState("timelapse_button", true, "timelapse start");
-      setButtonState("md_button", true, "motion detection start");
-      setButtonState("halt_button", true, "stop camera");
-      document.getElementById("preview_select").disabled = false;
-      document.getElementById("image_button").className = btn_class_a;
-    }
-    else if(ajax_status.responseText == "halted") {
-      setButtonState("video_button", true, "record video start");
-      setButtonState("image_button", true, "record image");
-      setButtonState("timelapse_button", true, "timelapse start");
-      setButtonState("md_button", true, "motion detection start");
-      setButtonState("halt_button", false, "start camera", "ru 1");
-      document.getElementById("preview_select").disabled = false;
-      document.getElementById("video_button").className = btn_class_p;
-      document.getElementById("timelapse_button").className = btn_class_p;
-      document.getElementById("md_button").className = btn_class_p;
-      document.getElementById("video_button").className = btn_class_p;
-      document.getElementById("timelapse_button").className = btn_class_p;
-      document.getElementById("md_button").className = btn_class_p;
-      document.getElementById("image_button").className = btn_class_p;
-      halted = 1;
-    }
-    else if(ajax_status.responseText.substr(0,5) == "Error") alert("Error in RaspiMJPEG: " + ajax_status.responseText.substr(7) + "\nRestart RaspiMJPEG (./RPi_Cam_Web_Interface_Installer.sh start) or the whole RPi.");
-
-	updatePreview();
+  if(ajax_status.readyState != 4) return;
+  if(ajax_status.status == 200) {
+    show_state(ajax_status.responseText);
+    updatePreview();
     reload_ajax(ajax_status.responseText);
-
+  } else {
+    // The Pi may be restarting: keep trying.
+    show_status("No connection", "bad");
+    setTimeout(function() {reload_ajax("");}, 3000);
   }
 }
 
@@ -413,8 +325,20 @@ function encodeCmd(s) {
    return s.replace(/&/g,"%26").replace(/#/g,"%23").replace(/\+/g,"%2B");
 }
 
+// Wait for each command to finish: starting another on the same request cancels it.
+var cmd_queue = [];
+var cmd_busy = false;
+
 function send_cmd (cmd) {
-  ajax_cmd.open("GET","cmd_pipe.php?cmd=" + encodeCmd(cmd),true);
+  cmd_queue.push(cmd);
+  next_cmd();
+}
+
+function next_cmd() {
+  if (cmd_busy || cmd_queue.length == 0) return;
+  cmd_busy = true;
+  ajax_cmd.onloadend = function() {cmd_busy = false; next_cmd();};
+  ajax_cmd.open("GET","cmd_pipe.php?cmd=" + encodeCmd(cmd_queue.shift()),true);
   ajax_cmd.send();
 }
 

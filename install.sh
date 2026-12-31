@@ -380,6 +380,8 @@ if [ ! "$rpicamdir" == "$rpicamdirold" ]; then
 fi
 
 sudo cp -r www/* /var/www$rpicamdir/
+# Files that earlier versions installed and this one no longer has
+sudo rm -f /var/www$rpicamdir/css/es_{Modern,Night}.css /var/www$rpicamdir/uPresets{N,P,v}*.html
 if [ -e /var/www$rpicamdir/index.html ]; then
    sudo rm /var/www$rpicamdir/index.html
 fi

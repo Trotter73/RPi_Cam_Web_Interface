@@ -4,29 +4,12 @@
    require_once(BASE_DIR.'/config.php');
    $config = array();
    $debugString = "";
-   $macros = array('error_soft','error_hard','start_img','end_img','start_vid','end_vid','end_box','do_cmd','motion_event','startstop');
-   $options_mm = array('Average' => 'average', 'Spot' => 'spot', 'Backlit' => 'backlit', 'Matrix' => 'matrix');
-   $options_em = array('Off' => 'off', 'Auto' => 'auto', 'Night' => 'night', 'Nightpreview' => 'nightpreview', 'Backlight' => 'backlight', 'Spotlight' => 'spotlight', 'Sports' => 'sports', 'Snow' => 'snow', 'Beach' => 'beach', 'Verylong' => 'verylong', 'Fixedfps' => 'fixedfps');
-   $options_wb = array('Off' => 'off', 'Auto' => 'auto', 'Sun' => 'sun', 'Cloudy' => 'cloudy', 'Shade' => 'shade', 'Tungsten' => 'tungsten', 'Fluorescent' => 'fluorescent', 'Incandescent' => 'incandescent', 'Flash' => 'flash', 'Horizon' => 'horizon', 'Greyworld' => 'greyworld');
-// Remove some options (Colourpoint and colourbalance kill the camera)
-   //$options_ie = array('None' => 'none', 'Negative' => 'negative', 'Solarise' => 'solarise', 'Sketch' => 'sketch', 'Denoise' => 'denoise', 'Emboss' => 'emboss', 'Oilpaint' => 'oilpaint', 'Hatch' => 'hatch', 'Gpen' => 'gpen', 'Pastel' => 'pastel', 'Watercolour' => 'watercolour', 'Film' => 'film', 'Blur' => 'blur', 'Saturation' => 'saturation', 'Colourswap' => 'colourswap', 'Washedout' => 'washedout', 'Posterise' => 'posterise', 'Colourpoint' => 'colourpoint', 'ColourBalance' => 'colourbalance', 'Cartoon' => 'cartoon', 'DeInterlaceDouble' => 'deinterlacedouble', 'DeInterlaceAdv' => 'deinterlaceadv', 'DeInterlaceFast' => 'deinterlacefast');
-   $options_ie = array('None' => 'none', 'Negative' => 'negative', 'Solarise' => 'solarise', 'Sketch' => 'sketch', 'Denoise' => 'denoise', 'Emboss' => 'emboss', 'Oilpaint' => 'oilpaint', 'Hatch' => 'hatch', 'Gpen' => 'gpen', 'Pastel' => 'pastel', 'Watercolour' => 'watercolour', 'Film' => 'film', 'Blur' => 'blur', 'Saturation' => 'saturation', 'Colourswap' => 'colourswap', 'Washedout' => 'washedout', 'Posterise' => 'posterise', 'Cartoon' => 'cartoon');
-   $options_ce_en = array('Disabled' => '0', 'Enabled' => '1');
-   $options_ro = array('No rotate' => '0', 'Rotate_90' => '90', 'Rotate_180' => '180', 'Rotate_270' => '270');
+   $options_mm = array('Average' => 'average', 'Spot' => 'spot', 'Whole picture' => 'matrix');
+   $options_em = array('Auto' => 'auto', 'Sports (less blur)' => 'sports', 'Night (longer exposure)' => 'night');
+   $options_wb = array('Auto' => 'auto', 'Sun' => 'sun', 'Cloudy' => 'cloudy', 'Tungsten' => 'tungsten', 'Fluorescent' => 'fluorescent', 'Incandescent' => 'incandescent', 'Off (manual)' => 'off');
+   $options_ro = array('None' => '0', '90 degrees right' => '90', '180 degrees' => '180', '90 degrees left' => '270');
    $options_fl = array('None' => '0', 'Horizontal' => '1', 'Vertical' => '2', 'Both' => '3');
-   $options_bo = array('Off' => '0', 'Background' => '2');
-   $options_av = array('V2' => '2', 'V3' => '3');
-   $options_at_en = array('Disabled' => '0', 'Enabled' => '1');
-   $options_ac_en = array('Disabled' => '0', 'Enabled' => '1');
-   $options_ab = array('Off' => '0', 'On' => '1');
-   $options_vs = array('Off' => '0', 'On' => '1');
-   $options_rl = array('Off' => '0', 'On' => '1');
-   $options_vp = array('Off' => '0', 'On' => '1');
-   $options_mx = array('Internal' => '0', 'External' => '1', 'Monitor' => '2');
-   $options_mf = array('Off' => '0', 'On' => '1');
-   $options_cn = array('First' => '1', 'Second' => '2');
-   $options_st = array('Off' => '0', 'On' => '1');
-   $options_hp = array('Off' => '0', 'On' => '1');
+   $options_bo = array('MP4' => '2', 'Raw H.264' => '0');
    
    function initCamPos() {
       $tr = fopen("pipan_bak.txt", "r");
@@ -40,78 +23,47 @@
    }
 
    function user_buttons() {
+      if (!file_exists("userbuttons")) return;
       $buttonString = "";
-	  $buttonCount = 0;
-      if (file_exists("userbuttons")) {
-		$lines = array();
-		$data = file_get_contents("userbuttons");
-		$lines = explode("\n", $data);
-		foreach($lines as $line) {
-			if (strlen($line) && (substr($line, 0, 1) != '#') && $buttonCount < 12) {
-				$index = explode(",",$line);
-				if ($index !== false) {
-					$buttonName = $index[0];
-					$macroName = $index[1];
-					$className = $index[2];
-					if ($className == false) {
-						$className = "btn btn-primary";
-					}
-					if (count($index) > 3) {
-						$otherAtt  = $index[3];
-					} else {
-						$otherAtt  = "";
-					}
-					$buttonString .= '<input id="' . $buttonName . '" type="button" value="' . $buttonName . '" onclick="send_cmd(' . "'sy " . $macroName . "'" . ')" class="' . $className . '" ' . $otherAtt . '>' . "\r\n";
-					$buttonCount += 1;
-				}
-			}
-		}
+      $buttonCount = 0;
+      foreach (explode("\n", file_get_contents("userbuttons")) as $line) {
+         $line = trim($line);
+         if ($line == "" || $line[0] == '#' || $buttonCount >= 12) continue;
+         $index = array_pad(explode(",", $line), 4, "");
+         $className = $index[2] ? $index[2] : "btn btn-primary";
+         $buttonString .= '<input id="' . $index[0] . '" type="button" value="' . $index[0] . '" onclick="send_cmd(' . "'sy " . $index[1] . "'" . ')" class="' . $className . '" ' . $index[3] . '>' . "\r\n";
+         $buttonCount += 1;
       }
-	  if (strlen($buttonString)) {
-		  echo '<div class="container-fluid text-center">' . $buttonString . "</div>\r\n";
-	  }
+      if ($buttonString != "") echo '<div class="card buttons">' . $buttonString . "</div>\r\n";
    }
-
    function pan_controls() {
-      $mode = 0;
-      if (file_exists("pipan_on")){
+      if (file_exists("pipan_on")) {
          initCamPos();
          $mode = 1;
-      } else if (file_exists("servo_on")){
+      } else if (file_exists("servo_on")) {
          $mode = 2;
+      } else {
+         return;
       }
-      if ($mode <> 0) {
-         echo '<script type="text/javascript">set_panmode(',$mode,');</script>';
-         echo "<div class='container-fluid text-center liveimage'>";
-         echo "<div alt='Up' id='arrowUp' style='margin-bottom: 2px;width: 0;height: 0;border-left: 20px solid transparent;border-right: 20px solid transparent;border-bottom: 40px solid #428bca;font-size: 0;line-height: 0;vertical-align: middle;margin-left: auto; margin-right: auto;' onclick='servo_up();'></div>";
-         echo "<div>";
-         echo "<div alt='Left' id='arrowLeft' style='margin-right: 22px;display: inline-block;height: 0;border-top: 20px solid transparent;border-bottom: 20px solid transparent;border-right: 40px solid #428bca;font-size: 0;line-height: 0;vertical-align: middle;' onclick='servo_left();'></div>";
-         echo "<div alt='Right' id='arrowRight' style='margin-left: 22px;display: inline-block;height: 0;border-top: 20px solid transparent;border-bottom: 20px solid transparent;border-left: 40px solid #428bca;font-size: 0;line-height: 0;vertical-align: middle;' onclick='servo_right();'></div>";
-         echo "</div>";
-         echo "<div alt='Down' id='arrowDown' style='margin-top: 2px;width: 0;height: 0;border-left: 20px solid transparent;border-right: 20px solid transparent;border-top: 40px solid #428bca;font-size: 0;line-height: 0;vertical-align: middle;margin-left: auto; margin-right: auto;' onclick='servo_down();'></div>";
-         echo "</div>";
+      echo "<script>set_panmode($mode);</script>";
+      echo '<section class="card pad-card"><h2>Pan and tilt</h2><div class="pad">';
+      foreach (array('up' => 'Up', 'left' => 'Left', 'right' => 'Right', 'down' => 'Down') as $dir => $label) {
+         echo "<button type='button' id='arrow$label' class='pad-$dir' aria-label='$label' onclick='servo_$dir();'>" .
+              "<svg viewBox='0 0 24 24' aria-hidden='true'><path d='M6 15l6-6 6 6'/></svg></button>";
       }
+      echo '</div></section>';
    }
   
    function pilight_controls() {
-      echo "<tr>";
-        echo "<td>Pi-Light:</td>";
-        echo "<td>";
-          echo "R: <input type='text' size=4 id='pilight_r' value='255'>";
-          echo "G: <input type='text' size=4 id='pilight_g' value='255'>";
-          echo "B: <input type='text' size=4 id='pilight_b' value='255'><br>";
-          echo "<input type='button' value='ON/OFF' onclick='led_switch();'>";
-        echo "</td>";
-      echo "</tr>";
+      echo '<div class="row"><span class="label">Light</span><span class="field">';
+      foreach (array('r' => 'Red', 'g' => 'Green', 'b' => 'Blue') as $id => $label)
+         echo "<input type='number' min='0' max='255' id='pilight_$id' value='255' aria-label='$label'>";
+      echo '<button type="button" onclick="led_switch();">On/off</button></span></div>';
    }
-
    function getExtraStyles() {
-      $files = scandir('css');
-      foreach($files as $file) {
-         if(substr($file,0,3) == 'es_') {
-            echo "<option value='$file'>" . substr($file,3, -4) . '</option>';
-         }
-      }
+      foreach (scandir('css') as $file)
+         if (substr($file, 0, 3) == 'es_')
+            echo "<option value='$file'" . ('css/' . $file == getStyle() ? ' selected' : '') . '>' . substr($file, 3, -4) . '</option>';
    }
    
   
@@ -140,56 +92,76 @@
       }
    }
 
-   function makeInput($id, $size, $selKey='', $type='text') {
-      global $config, $debugString;
-      if ($selKey == '') $selKey = $id;
-      switch ($selKey) {
-         case 'tl_interval': 
-            if (array_key_exists($selKey, $config)) {
-               $value = $config[$selKey] / 10;
-            } else {
-               $value = 3;
-            }
-            break;
-         case 'watchdog_interval':
-            if (array_key_exists($selKey, $config)) {
-               $value = $config[$selKey] / 10;
-            } else {
-               $value = 0;
-            }
-            break;
-         default: $value = $config[$selKey]; break;
-      }
-      echo "<input type='{$type}' size=$size id='$id' value='$value' style='width:{$size}em;'>";
-   }
-   
-   function macroUpdates() {
-      global $config, $debugString, $macros;
-	  $m = 0;
-	  $mTable = '';
-	  foreach($macros as $macro) {
-		  $value = $config[$macro];
-		  if(substr($value,0,1) == '-') {
-			  $checked = '';
-			  $value = substr($value,1);
-		  } else {
-			  $checked = 'checked';
-		  }
-		  $mTable .= "<TR><TD>Macro:$macro</TD><TD><input type='text' size=16 id='$macro' value='$value'>\r\n";
-		  $mTable .= "<input type='checkbox' $checked id='$macro" . "_chk'>\r\n";
-		  $mTable .= "<input type='button' value='OK' onclick=" . '"send_macroUpdate' . "($m,'$macro')\r\n" . ';"></TD></TR>';
-		  $m++;
-	  }
-      echo $mTable;
+   // One line of settings: $control is the HTML for the field itself
+   function row($label, $control, $hint = '') {
+      if ($hint != '') $hint = "<small>$hint</small>";
+      echo "<div class='row'><span class='label'>$label$hint</span><span class='field'>$control</span></div>\n";
    }
 
-   function getImgWidth() {
+   function configValue($id, $default = '') {
       global $config;
-      if($config['vector_preview'])
-         return 'style="width:' . $config['width'] . 'px;"';
-      else
-         return '';
+      return array_key_exists($id, $config) ? $config[$id] : $default;
    }
+
+   // Sends "$cmd value" as soon as the value is changed
+   function numberRow($label, $cmd, $id, $min, $max, $default, $hint = '', $scale = 1) {
+      $value = htmlspecialchars(configValue($id, $default * $scale) / $scale);
+      $step = $scale == 1 ? 1 : 1 / $scale;
+      row("<label for='$id'>$label</label>", "<input type='number' id='$id' min='$min' max='$max' step='$step' value='$value' onchange=\"send_value('$cmd', this, $scale)\">", $hint);
+   }
+
+   function sliderRow($label, $cmd, $id, $min, $max, $default) {
+      $value = htmlspecialchars(configValue($id, $default));
+      row("<label for='$id'>$label</label>", "<input type='range' id='$id' min='$min' max='$max' value='$value' data-default='$default' " .
+         "oninput='show_value(this)' onchange=\"send_value('$cmd', this, 1)\" ondblclick=\"reset_value('$cmd', this)\"><output for='$id'>$value</output>");
+   }
+
+   function selectRow($label, $cmd, $id, $options, $hint = '') {
+      ob_start();
+      makeOptions($options, $id);
+      row("<label for='$id'>$label</label>", "<select id='$id' onchange=\"send_cmd('$cmd ' + this.value)\">" . ob_get_clean() . "</select>", $hint);
+   }
+
+   function sizeInput($id, $label) {
+      return "<input type='number' id='$id' min='0' aria-label='$label' value='" . htmlspecialchars(configValue($id, 0)) . "' onchange='set_res()'>";
+   }
+
+   // What the camera service says about the camera that is fitted
+   function cameraInfo() {
+      $file = dirname(configValue('status_file', '/dev/shm/mjpeg/status_mjpeg.txt')) . '/camera.json';
+      $info = is_readable($file) ? json_decode(file_get_contents($file), true) : null;
+      return is_array($info) ? $info : null;
+   }
+
+   function photoSizes($info) {
+      $w = (int)configValue('image_width', 0);
+      $h = (int)configValue('image_height', 0);
+      $sizes = array('0 0' => $info ? "Largest ({$info['width']} x {$info['height']})" : 'Largest the camera has');
+      if ($info) {
+         foreach (array(2 => 'Half', 4 => 'Quarter') as $part => $name) {
+            $pw = intdiv($info['width'], $part * 2) * 2;
+            $ph = intdiv($info['height'], $part * 2) * 2;
+            if ($pw >= 640) $sizes["$pw $ph"] = "$name ($pw x $ph)";
+         }
+      }
+      return sizeOptions($sizes, "$w $h");
+   }
+
+   function videoSizes($info) {
+      $sizes = array();
+      foreach (array(array(1920, 1080, 'Full HD'), array(1280, 720, 'HD'), array(1296, 972, '4:3, widest view'), array(640, 480, 'Small 4:3')) as $size)
+         if (!$info || ($size[0] <= $info['video_width'] && $size[1] <= $info['video_height']))
+            $sizes["{$size[0]} {$size[1]}"] = "{$size[2]} ({$size[0]} x {$size[1]})";
+      return sizeOptions($sizes, (int)configValue('video_width', 1920) . ' ' . (int)configValue('video_height', 1080));
+   }
+
+   function sizeOptions($sizes, $current) {
+      $html = '';
+      foreach ($sizes as $value => $name)
+         $html .= "<option value='$value'" . ($value == $current ? ' selected' : '') . ">$name</option>";
+      return $html . "<option value=''" . (isset($sizes[$current]) ? '' : ' selected') . ">Custom</option>";
+   }
+   
    
    function getLoadClass() {
       global $config;
@@ -200,12 +172,10 @@
    }
 
    function simple_button() {
-	   global $toggleButton, $userLevel;
-	   if ($toggleButton != "Off" && $userLevel > USERLEVEL_MIN) {
-		  echo '<input id="toggle_display" type="button" class="btn btn-primary" value="' . $toggleButton . '" style="position:absolute;top:60px;right:10px;" onclick="set_display(this.value);">';
-	   }
+      global $toggleButton, $userLevel;
+      if ($toggleButton != "Off" && $userLevel > USERLEVEL_MIN)
+         echo '<button id="toggle_display" type="button" class="quiet" value="' . $toggleButton . '" onclick="set_display(this.value);">' . $toggleButton . ' view</button>';
    }
-
    if (isset($_POST['extrastyle'])) {
 	  $extra = $_POST['extrastyle'];
       if ((strpos($extra, '/') === false) && file_exists('css/' . $extra)) {
@@ -278,377 +248,111 @@
    writeLog("UserLevel " . $userLevel);
   ?>
 
-<html>
+<html lang="en">
    <head>
-      <meta name="viewport" content="width=550, initial-scale=1">
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
       <title><?php echo CAM_STRING; ?></title>
-      <link rel="stylesheet" href="css/style_minified.css" />
+      <link rel="stylesheet" href="css/rpicam.css" />
       <link rel="stylesheet" href="<?php echo getStyle(); ?>" />
-      <script src="js/style_minified.js"></script>
       <script src="js/script.js"></script>
       <script src="js/pipan.js"></script>
    </head>
    <body onload="setTimeout('init(<?php echo "$mjpegmode, $video_fps, $divider" ?>);', 100);">
-      <div class="navbar navbar-inverse navbar-fixed-top" role="navigation" <?php getdisplayStyle('navbar', $userLevel); ?>>
-         <div class="container">
-            <div class="navbar-header">
-               <a class="navbar-brand" href="#"><?php echo CAM_STRING; ?></a>
+      <?php $camera = cameraInfo(); ?>
+      <header class="topbar">
+         <h1><?php echo CAM_NAME; ?> <span>on <?php echo HOST_NAME; ?></span></h1>
+         <?php if ($camera): ?><span class="camera"><?php echo htmlspecialchars("{$camera['model']}, {$camera['width']} x {$camera['height']}"); ?></span><?php endif; ?>
+         <span id="status" class="status" role="status">Connecting</span>
+         <?php simple_button(); ?>
+      </header>
+      <main class="layout">
+         <div class="view">
+            <div class="picture"><img id="mjpeg_dest" alt="Live view from the camera" <?php echo getLoadClass(); ?>
+               <?php if (file_exists("pipan_on")) echo 'ontouchstart="pipan_start()"'; ?> onclick="toggle_fullscreen(this);" src="./loading.jpg"></div>
+            <div id="main-buttons" class="capture">
+               <input id="image_button" type="button" value="Take photo" class="btn btn-primary" <?php getDisplayStyle('actions', $userLevel); ?>>
+               <input id="video_button" type="button" value="Record video" class="btn" <?php getDisplayStyle('actions', $userLevel); ?>>
+               <input id="timelapse_button" type="button" value="Start timelapse" class="btn" <?php getDisplayStyle('actions', $userLevel); ?>>
+               <input id="halt_button" type="button" value="Stop camera" class="btn quiet" <?php getDisplayStyle('settings', $userLevel); ?>>
             </div>
          </div>
-      </div>
-	  <?php simple_button(); ?>
-      <div class="container-fluid text-center liveimage">
-         <div><img id="mjpeg_dest" <?php echo getLoadClass() . getImgWidth();?>
-		 <?php if(file_exists("pipan_on")) echo "ontouchstart=\"pipan_start()\""; ?> onclick="toggle_fullscreen(this);" src="./loading.jpg"></div>
-         <div id="main-buttons">
-            <input id="video_button" type="button" class="btn btn-primary" <?php getdisplayStyle('actions', $userLevel); ?>>
-            <input id="image_button" type="button" class="btn btn-primary" <?php getdisplayStyle('actions', $userLevel); ?>>
-            <input id="timelapse_button" type="button" class="btn btn-primary" <?php getdisplayStyle('actions', $userLevel); ?>>
-            <input id="md_button" type="button" class="btn btn-primary" <?php getdisplayStyle('settings', $userLevel); ?>>
-            <input id="halt_button" type="button" class="btn btn-danger" <?php getdisplayStyle('settings', $userLevel); ?>>
-         </div>
-      </div>
-      <div id="secondary-buttons" class="container-fluid text-center">
-         <?php pan_controls(); ?>
-         <?php user_buttons(); ?>
-         <a href="preview.php" class="btn btn-default" <?php getdisplayStyle('preview', $userLevel); ?>>Download Videos and Images</a>
-         &nbsp;&nbsp;
-         <?php  if($config['motion_external'] == '1'): ?><a href="motion.php" class="btn btn-default" <?php getdisplayStyle('settings', $userLevel); ?>>Edit motion settings</a>&nbsp;&nbsp;<?php endif; ?>
-         <a href="schedule.php" class="btn btn-default" <?php getdisplayStyle('settings', $userLevel); ?>>Edit schedule settings</a>
-      </div>
-    
-      <div class="container-fluid text-center">
-         <div class="panel-group" id="accordion" <?php getdisplayStyle('settings', $userLevel); ?> >
-            <div class="panel panel-default">
-               <div class="panel-heading">
-                  <h2 class="panel-title">
-                     <a data-toggle="collapse" data-parent="#accordion" href="#collapseOne">Camera Settings</a>
-                  </h2>
-               </div>
-               <div id="collapseOne" class="panel-collapse collapse">
-                  <div class="panel-body">
-                     <table class="settingsTable">
-                        <tr>
-                           <td>Resolutions:</td>
-                           <td>Load Preset: <select onchange="set_preset(this.value)">
-								<?php if(!file_exists('uPresets.html')) : ?>
-                                 <option value="1920 1080 25 25 2592 1944 1">Select option...</option>
-                                 <option value="1920 1080 25 25 2592 1944 1">Full HD 1080p 16:9</option>
-                                 <option value="1280 0720 25 25 2592 1944 1">HD-ready 720p 16:9</option>
-                                 <option value="1296 972 25 25 2592 1944 1">Max View 972p 4:3</option>
-                                 <option value="768 576 25 25 2592 1944 1">SD TV 576p 4:3</option>
-                                 <option value="1920 1080 01 30 2592 1944 1">Full HD Timelapse (x30) 1080p 16:9</option>
-								 <?php else : include 'uPresets.html'; endif; ?>
-                              </select><br>
-                              Custom Values:<br>
-                              Video res: <?php makeInput('video_width', 4, null, 'number'); ?>x<?php makeInput('video_height', 4, null, 'number'); ?>px<br>
-                              Video fps: <?php makeInput('video_fps', 3, null, 'number'); ?>recording, <?php makeInput('MP4Box_fps', 3, null, 'number'); ?>boxing<br>
-                              FPS divider: <?php makeInput('fps_divider', 3, null, 'number'); ?><br>
-                              Image res: <?php makeInput('image_width', 4, null, 'number'); ?>x<?php makeInput('image_height', 4, null, 'number'); ?>px<br>
-                              <input type="button" value="OK" onclick="set_res();">
-                           </td>
-                        </tr>
-                        <?php  if($config['camera_num'] > 0): ?> 
-                        <tr>
-                           <td>Camera select (Compute module only)</td>
-                           <td>
-                              Use camera: <select onchange="send_cmd('cn ' + this.value)"><?php makeOptions($options_cn, 'camera_num'); ?></select>
-                           </td>
-                        </tr>
-                        <?php endif; ?>
-                        <tr>
-                           <td>Timelapse-Interval (0.1...3200):</td>
-                           <td><?php makeInput('tl_interval', 4, null, 'number'); ?>s <input type="button" value="OK" onclick="send_cmd('tv ' + 10 * document.getElementById('tl_interval').value)"></td>
-                        </tr>
-                        <tr>
-                           <td>Video Split (seconds, default 0=off):</td>
-                           <td><?php makeInput('video_split', 6, null, 'number'); ?>s <input type="button" value="OK" onclick="send_cmd('vi ' + document.getElementById('video_split').value)"></td>
-                        </tr>
-                        <tr>
-                           <td>Annotation (max 127 characters):</td>
-                           <td>
-                              Text: <?php makeInput('annotation', 20); ?><input type="button" value="OK" onclick="send_cmd('an ' + encodeURI(document.getElementById('annotation').value))"><input type="button" value="Default" onclick="document.getElementById('annotation').value = 'RPi Cam %Y.%M.%D_%h:%m:%s'; send_cmd('an ' + encodeURI(document.getElementById('annotation').value))"><br>
-                              Background: <select onchange="send_cmd('ab ' + this.value)"><?php makeOptions($options_ab, 'anno_background'); ?></select>
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Annotation size(0-99):</td>
-                           <td>
-                              <?php makeInput('anno_text_size', 3, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('as ' + document.getElementById('anno_text_size').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Custom text color:</td>
-                           <td><select id="at_en"><?php makeOptions($options_at_en, 'anno3_custom_text_colour'); ?></select>
-                              y:u:v = <?php makeInput('at_y', 3, 'anno3_custom_text_Y'); ?>:<?php makeInput('at_u', 4, 'anno3_custom_text_U'); ?>:<?php makeInput('at_v', 4, 'anno3_custom_text_V'); ?>
-                              <input type="button" value="OK" onclick="set_at();">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Custom background color:</td>
-                           <td><select id="ac_en"><?php makeOptions($options_ac_en, 'anno3_custom_background_colour'); ?></select>
-                              y:u:v = <?php makeInput('ac_y', 3, 'anno3_custom_background_Y'); ?>:<?php makeInput('ac_u', 4, 'anno3_custom_background_U'); ?>:<?php makeInput('ac_v', 4, 'anno3_custom_background_V'); ?>
-                              <input type="button" value="OK" onclick="set_ac();">
-                           </td>
-                           </tr>
-                        <tr>
-                        <?php if (file_exists("pilight_on")) pilight_controls(); ?>
-                        <tr>
-                           <td>Buffer (1000... ms), default 0:</td>
-                           <td><?php makeInput('video_buffer', 4, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('bu ' + document.getElementById('video_buffer').value)"></td>
-                        </tr>                        <tr>
-                           <td>Sharpness (-100...100), default 0:</td>
-                           <td><?php makeInput('sharpness', 4, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('sh ' + document.getElementById('sharpness').value)"></td>
-                        </tr>
-                        <tr>
-                           <td>Contrast (-100...100), default 0:</td>
-                           <td><?php makeInput('contrast', 4, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('co ' + document.getElementById('contrast').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Brightness (0...100), default 50:</td>
-                           <td><?php makeInput('brightness', 4, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('br ' + document.getElementById('brightness').value)"></td>
-                        </tr>
-                        <tr>
-                           <td>Saturation (-100...100), default 0:</td>
-                           <td><?php makeInput('saturation', 4, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('sa ' + document.getElementById('saturation').value)"></td>
-                        </tr>
-                        <tr>
-                           <td>ISO (100...800), default 0:</td>
-                           <td><?php makeInput('iso', 4, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('is ' + document.getElementById('iso').value)"></td>
-                        </tr>
-                        <tr>
-                           <td>Metering Mode, default 'average':</td>
-                           <td><select onchange="send_cmd('mm ' + this.value)"><?php makeOptions($options_mm, 'metering_mode'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>Video Stabilisation, default: 'off'</td>
-                           <td><select onchange="send_cmd('vs ' + this.value)"><?php makeOptions($options_vs, 'video_stabilisation'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>Exposure Compensation (-10...10), default 0:</td>
-                           <td><?php makeInput('exposure_compensation', 4, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('ec ' + document.getElementById('exposure_compensation').value)"></td>
-                        </tr>
-                        <tr>
-                           <td>Exposure Mode, default 'auto':</td>
-                           <td><select onchange="send_cmd('em ' + this.value)"><?php makeOptions($options_em, 'exposure_mode'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>White Balance, default 'auto':</td>
-                           <td><select onchange="send_cmd('wb ' + this.value)"><?php makeOptions($options_wb, 'white_balance'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>White Balance Gains (x100):</td>
-                           <td> gain_r <?php makeInput('ag_r', 4, 'autowbgain_r', 'number'); ?> gain_b <?php makeInput('ag_b', 4, 'autowbgain_b', 'number'); ?>
-                              <input type="button" value="OK" onclick="set_ag();">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Image Effect, default 'none':</td>
-                           <td><select onchange="send_cmd('ie ' + this.value)"><?php makeOptions($options_ie, 'image_effect'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>Colour Effect, default 'disabled':</td>
-                           <td><select id="ce_en"><?php makeOptions($options_ce_en, 'colour_effect_en'); ?></select>
-                              u:v = <?php makeInput('ce_u', 4, 'colour_effect_u'); ?>:<?php makeInput('ce_v', 4, 'colour_effect_v'); ?>
-                              <input type="button" value="OK" onclick="set_ce();">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Image Statistics, default 'Off':</td>
-                           <td><select onchange="send_cmd('st ' + this.value)"><?php makeOptions($options_st, 'stat_pass'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>Rotation, default 0:</td>
-                           <td><select onchange="send_cmd('ro ' + this.value)"><?php makeOptions($options_ro, 'rotation'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>Flip, default 'none':</td>
-                           <td><select onchange="send_cmd('fl ' + this.value)"><?php makeOptions($options_fl, 'flip'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>Sensor Region, default 0/0/65536/65536:</td>
-                           <td>
-                              x: <?php makeInput('roi_x', 5, 'sensor_region_x', 'number'); ?> y: <?php makeInput('roi_y', 5, 'sensor_region_y', 'number'); ?><br>
-                              w: <?php makeInput('roi_w', 5, 'sensor_region_w', 'number'); ?> h:  <?php makeInput('roi_h', 5, 'sensor_region_h', 'number'); ?>
-                              <input type="button" value="OK" onclick="set_roi();">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Shutter speed (0...CameraMax uS), default 0:</td>
-                           <td><?php makeInput('shutter_speed', 8, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('ss ' + document.getElementById('shutter_speed').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Image quality (0...100), default 10:</td>
-                           <td>
-                              <?php makeInput('image_quality', 4, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('qu ' + document.getElementById('image_quality').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Preview quality (1...100), default 10:<br>Width (128...1024), default 512:<br>Divider (1-16), default 1:</td>
-                           <td>
-                              Quality: <?php makeInput('quality', 4); ?><br>
-                              Width: <?php makeInput('width', 4); ?><br>
-                              Divider: <?php makeInput('divider', 4); ?><br>
-                              <input type="button" value="OK" onclick="set_preview();">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Raw Layer, default: 'off'</td>
-                           <td><select onchange="send_cmd('rl ' + this.value)"><?php makeOptions($options_rl, 'raw_layer'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>Video bitrate (0...25000000), default 17000000:</td>
-                           <td>
-                              <?php makeInput('video_bitrate', 10, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('bi ' + document.getElementById('video_bitrate').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Minimise frag (0/1), default 0:<br>Init Quantisation, default 25:<br>Encoding qp, default 31:</td>
-                           <td>
-                              MF: <?php makeInput('minimise_frag', 4, null, 'number'); ?><br>
-                              IQ: <?php makeInput('initial_quant', 4, null, 'number'); ?><br>
-                              QP: <?php makeInput('encode_qp', 4, null, 'number'); ?><br>
-                              <input type="button" value="OK" onclick="set_encoding();">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>MP4 Boxing mode :</td>
-                           <td><select onchange="send_cmd('bo ' + this.value)"><?php makeOptions($options_bo, 'MP4Box'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>Watchdog, default interval 3s, errors 3s:</td>
-                           <td>Interval <?php makeInput('watchdog_interval', 3, null, 'number'); ?>s&nbsp;&nbsp;&nbsp;&nbsp;Errors <?php makeInput('watchdog_errors', 3, null, 'number'); ?>
-                           <input type="button" value="OK" onclick="send_cmd('wd ' + 10 * document.getElementById('watchdog_interval').value + ' ' + document.getElementById('watchdog_errors').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Motion detect mode:</td>
-                           <td><select onchange="send_cmd('mx ' + this.value);setTimeout(function(){location.reload(true);}, 1000);"><?php makeOptions($options_mx, 'motion_external'); ?></select></td>
-                        </tr>
-                        <tr>
-                           <td>Log size lines, default 5000:</td>
-                           <td>
-                              <?php makeInput('log_size', 6, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('ls ' + document.getElementById('log_size').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>HDMI Preview, default: 'off'</td>
-                           <td><select onchange="send_cmd('hp ' + this.value)"><?php makeOptions($options_hp, 'hdmi_preview'); ?></select></td>
-                        </tr>
-                     </table>
+         <div class="side">
+            <?php pan_controls(); ?>
+            <nav class="card links" id="secondary-buttons" <?php getDisplayStyle('preview', $userLevel); ?>>
+               <a href="preview.php" <?php getDisplayStyle('preview', $userLevel); ?>>Photos and videos</a>
+               <a href="schedule.php" <?php getDisplayStyle('settings', $userLevel); ?>>Schedule</a>
+            </nav>
+            <?php user_buttons(); ?>
+            <div class="settings" <?php getDisplayStyle('settings', $userLevel); ?>>
+               <details class="card" open>
+                  <summary>Picture</summary>
+                  <?php
+                     sliderRow('Brightness', 'br', 'brightness', 0, 100, 50);
+                     sliderRow('Contrast', 'co', 'contrast', -100, 100, 0);
+                     sliderRow('Saturation', 'sa', 'saturation', -100, 100, 0);
+                     sliderRow('Sharpness', 'sh', 'sharpness', -100, 100, 0);
+                     selectRow('White balance', 'wb', 'white_balance', $options_wb);
+                     row('Manual colour', "<input type='number' id='ag_r' min='0' aria-label='Red gain' value='" . configValue('autowbgain_r', 150) . "' onchange='set_ag()'>" .
+                        "<input type='number' id='ag_b' min='0' aria-label='Blue gain' value='" . configValue('autowbgain_b', 150) . "' onchange='set_ag()'>", 'Red and blue, when white balance is Off');
+                     selectRow('Rotate', 'ro', 'rotation', $options_ro);
+                     selectRow('Flip', 'fl', 'flip', $options_fl);
+                     if (file_exists("pilight_on")) pilight_controls();
+                  ?>
+               </details>
+               <details class="card">
+                  <summary>Exposure</summary>
+                  <?php
+                     sliderRow('Compensation', 'ec', 'exposure_compensation', -10, 10, 0);
+                     selectRow('Mode', 'em', 'exposure_mode', $options_em);
+                     selectRow('Metering', 'mm', 'metering_mode', $options_mm);
+                     numberRow('ISO', 'is', 'iso', 0, 1600, 0, '0 is automatic');
+                     numberRow('Shutter', 'ss', 'shutter_speed', 0, 200000000, 0, 'Microseconds, 0 is automatic');
+                  ?>
+               </details>
+               <details class="card">
+                  <summary>Photos and video</summary>
+                  <?php
+                     row('<label for="photo_size">Photo size</label>', '<select id="photo_size" onchange="set_size(this, \'image\')">' . photoSizes($camera) . '</select>');
+                     row('Custom photo size', sizeInput('image_width', 'Photo width') . ' x ' . sizeInput('image_height', 'Photo height'), '0 x 0 is the largest');
+                     numberRow('Photo quality', 'qu', 'image_quality', 1, 100, 85, '1 to 100');
+                     numberRow('Timelapse every', 'tv', 'tl_interval', 0.1, 3200, 3, 'Seconds', 10);
+                     row('<label for="video_size">Video size</label>', '<select id="video_size" onchange="set_size(this, \'video\')">' . videoSizes($camera) . '</select>');
+                     row('Custom video size', sizeInput('video_width', 'Video width') . ' x ' . sizeInput('video_height', 'Video height'));
+                     row('Frame rate', sizeInput('video_fps', 'Recording frame rate') . ' ' . sizeInput('MP4Box_fps', 'Playback frame rate'), 'Recording and playback, per second');
+                     numberRow('Video bitrate', 'bi', 'video_bitrate', 100000, 25000000, 17000000, 'Bits per second');
+                     selectRow('Save video as', 'bo', 'MP4Box', $options_bo);
+                  ?>
+                  <input type="hidden" id="fps_divider" value="<?php echo (int)configValue('fps_divider', 1); ?>">
+               </details>
+               <details class="card">
+                  <summary>Live view</summary>
+                  <?php
+                     foreach (array(array('width', 'Width', 128, 1024, 'Pixels'), array('quality', 'Quality', 1, 100, 'Lower loads faster'), array('divider', 'Slow down by', 1, 16, '1 is the smoothest')) as $f)
+                        row("<label for='{$f[0]}'>{$f[1]}</label>", "<input type='number' id='{$f[0]}' min='{$f[2]}' max='{$f[3]}' value='" . configValue($f[0]) . "' onchange='set_preview()'>", $f[4]);
+                  ?>
+                  <div class="buttons"><button id="toggle_stream" type="button" value="<?php echo $streamButton; ?>" onclick="set_stream_mode(this.value);"><?php echo $mjpegmode ? 'Use still-by-still view' : 'Use MJPEG stream'; ?></button></div>
+               </details>
+               <details class="card">
+                  <summary>System</summary>
+                  <form class="row" action="<?php echo ROOT_PHP; ?>" method="POST">
+                     <label class="label" for="extrastyle">Colours</label>
+                     <span class="field"><select name="extrastyle" id="extrastyle" onchange="this.form.submit()"><?php getExtraStyles(); ?></select></span>
+                  </form>
+                  <div class="row wide"><label class="label" for="timestr">Date and time</label>
+                     <span class="field"><input type="text" id="timestr" value="<?php echo date('d M Y H:i:s'); ?>"><button type="button" onclick="sys_settime();">Set</button></span></div>
+                  <?php numberRow('Log length', 'ls', 'log_size', 0, 100000, 5000, 'Lines'); ?>
+                  <div class="buttons">
+                     <button id="allow_simple" type="button" value="<?php echo $allowSimple; ?>" onclick="set_display(this.value);"><?php echo $allowSimple == 'SimpleOn' ? 'Allow simple view' : 'Turn off simple view'; ?></button>
+                     <button id="reset_button" type="button" onclick="if (confirm('Put all camera settings back to their defaults?')) {send_cmd('rs 1'); setTimeout(function() {location.reload();}, 1500);}">Reset settings</button>
+                     <button id="reboot_button" type="button" class="btn-danger" onclick="if (confirm('Restart the Raspberry Pi?')) sys_reboot();">Restart Pi</button>
+                     <button id="shutdown_button" type="button" class="btn-danger" onclick="if (confirm('Shut down the Raspberry Pi? You will need to turn it on by hand.')) sys_shutdown();">Shut down Pi</button>
                   </div>
-               </div>
-            </div>
-            <div class="panel panel-default" <?php  if($config['motion_external'] == '1') echo "style ='display:none;'"; ?>>
-               <div class="panel-heading">
-                  <h2 class="panel-title">
-                     <a data-toggle="collapse" data-parent="#accordion" href="#collapseTwo">Motion Settings</a>
-                  </h2>
-               </div>
-               <div id="collapseTwo" class="panel-collapse collapse">
-                  <div class="panel-body">
-                     <table class="settingsTable">
-                        <tr>
-                          <td>Motion Vector Preview:</td>
-                          <td>
-                            <select onchange="send_cmd('vp ' + this.value);setTimeout(function(){location.reload(true);}, 1000);" id="preview_select"><?php makeOptions($options_vp, 'vector_preview'); ?></select>
-                          </td>
-                        </tr>
-                        <tr>
-                           <td>Noise level (1-255 / >1000):</td>
-                           <td>
-                              <?php makeInput('motion_noise', 5, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('mn ' + document.getElementById('motion_noise').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Threshold (1-32000):</td>
-                           <td>
-                              <?php makeInput('motion_threshold', 5, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('mt ' + document.getElementById('motion_threshold').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Clipping factor (2-50), default 3:</td>
-                           <td>
-                              <?php makeInput('motion_clip', 5, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('mc ' + document.getElementById('motion_clip').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Mask Image:</td>
-                           <td>
-                              <?php makeInput('motion_image', 30); ?><input type="button" value="OK" onclick="send_cmd('mi ' + document.getElementById('motion_image').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Delay Frames to detect:</td>
-                           <td>
-                              <?php makeInput('motion_initframes', 5, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('ms ' + document.getElementById('motion_initframes').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Change Frames to start:</td>
-                           <td>
-                              <?php makeInput('motion_startframes', 5, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('mb ' + document.getElementById('motion_startframes').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Still Frames to stop:</td>
-                           <td>
-                              <?php makeInput('motion_stopframes', 5, null, 'number'); ?><input type="button" value="OK" onclick="send_cmd('me ' + document.getElementById('motion_stopframes').value)">
-                           </td>
-                        </tr>
-                        <tr>
-                           <td>Save vectors to .dat:<br>(Uses more space)</td>
-                           <td><select onchange="send_cmd('mf ' + this.value);"><?php makeOptions($options_mf, 'motion_file'); ?></select></td>
-                        </tr>
-                     </table>
-                  </div>
-               </div>
-            </div>
-            <div class="panel panel-default">
-               <div class="panel-heading">
-                  <h2 class="panel-title">
-                     <a data-toggle="collapse" data-parent="#accordion" href="#collapseThree">System</a>
-                  </h2>
-               </div>
-               <div id="collapseThree" class="panel-collapse collapse">
-                  <div class="panel-body">
-                     <input id="toggle_stream" type="button" class="btn btn-primary" value="<?php echo $streamButton; ?>" onclick="set_stream_mode(this.value);">
-                     <input id="allow_simple" type="button" class="btn btn-primary" value="<?php echo $allowSimple; ?>" onclick="set_display(this.value);">
-                     <input id="shutdown_button" type="button" value="shutdown system" onclick="sys_shutdown();" class="btn btn-danger">
-                     <input id="reboot_button" type="button" value="reboot system" onclick="sys_reboot();" class="btn btn-danger">
-                     <input id="reset_button" type="button" value="reset settings" onclick="if(confirm('Are you sure to reset the settings to the default values?')) {send_cmd('rs 1');setTimeout(function(){location.reload(true);}, 1000);}" class="btn btn-danger">
-                     <form action='<?php echo ROOT_PHP; ?>' method='POST'>
-                        <br>Style
-                        <select name='extrastyle' id='extrastyle'>
-                           <?php getExtraStyles(); ?>
-                        </select>
-                        &nbsp;<button type="submit" name="OK" value="OK" >OK</button>
-                     </form>
-					 Set Date/Time <input type='text' size=20 id='timestr' value='13 FEB 2018 12:00:00'><input type="button" value="OK" onclick="sys_settime();"<BR>
-					 <table class="settingsTable">
-						<?php macroUpdates(); ?>
-					 </table>
-                  </div>
-               </div>
-            </div>
-            <div class="panel panel-default">
-               <div class="panel-heading">
-                  <h2 class="panel-title">
-                     <a data-toggle="collapse" data-parent="#accordion" href="#collapseFour">Help</a>
-                  </h2>
-               </div>
-               <div id="collapseFour" class="panel-collapse collapse">
-                  <div class="panel-body">
-                    Github: <a href="https://github.com/silvanmelchior/RPi_Cam_Web_Interface" target="_blank">https://github.com/silvanmelchior/RPi_Cam_Web_Interface</a><br>
-                    Forum: <a href="http://www.raspberrypi.org/forums/viewtopic.php?f=43&t=63276" target="_blank">http://www.raspberrypi.org/forums/viewtopic.php?f=43&t=63276</a><br>
-                    Wiki: <a href="http://elinux.org/RPi-Cam-Web-Interface" target="_blank">http://elinux.org/RPi-Cam-Web-Interface</a>
-                  </div>
-               </div>
+                  <p class="about"><a href="https://github.com/Trotter73/RPi_Cam_Web_Interface">RPi Cam Web Interface</a> for Raspberry Pi OS Trixie. <a href="https://elinux.org/RPi-Cam-Web-Interface">Original documentation</a>.</p>
+               </details>
             </div>
          </div>
-      </div>
+      </main>
       <?php if ($debugString != "") echo "$debugString<br>"; ?>
    </body>
 </html>

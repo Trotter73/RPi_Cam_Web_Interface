@@ -50,47 +50,38 @@ function ajax_pipan_start () {
   tilt_bak = tilt;
 }
  
+function flash_arrow(id) {
+  var arrow = document.getElementById(id);
+  if (!arrow) return;
+  arrow.classList.add("active");
+  window.setTimeout(function() {arrow.classList.remove("active");}, 150);
+}
+
 function servo_left () {
   if(pan <= 190) pan += 10;
   cmd = "left";
   ajax_pipan_start();
-  document.getElementById("arrowLeft").style.borderRight="40px solid red";
-  window.setTimeout(clear_arrow_left, 100)
-}
-function clear_arrow_left() {
-	 document.getElementById("arrowLeft").style.borderRight="40px solid #428bca";
+  flash_arrow("arrowLeft");
 }
 function servo_right () {
   if(pan >= 10) pan -= 10;
   cmd = "right";
   ajax_pipan_start();
-  document.getElementById("arrowRight").style.borderLeft="40px solid red";
-  window.setTimeout(clear_arrow_right,100);
-}
-function clear_arrow_right() {
-	document.getElementById("arrowRight").style.borderLeft="40px solid #428bca";
+  flash_arrow("arrowRight");
 }
 
 function servo_up () {
   if(tilt >= 10) tilt -= 10;
   cmd = "up";
   ajax_pipan_start();
-  document.getElementById("arrowUp").style.borderBottom="40px solid red";
-  window.setTimeout(clear_arrow_up,100);
-}
-function clear_arrow_up() {
-	 document.getElementById("arrowUp").style.borderBottom="40px solid #428bca";
+  flash_arrow("arrowUp");
 }
  
 function servo_down () {
   if(tilt <= 190) tilt += 10;
   cmd = "down";
   ajax_pipan_start();
-  document.getElementById("arrowDown").style.borderTop="40px solid red";
-  window.setTimeout(clear_arrow_down,100);
-}
-function clear_arrow_down() {
-	 document.getElementById("arrowDown").style.borderTop="40px solid #428bca";
+  flash_arrow("arrowDown");
 }
  
 function led_switch () {
@@ -109,6 +100,7 @@ function led_switch () {
 }
  
 function pipan_onkeypress (e) {
+  if (mode == 0 || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
  
   if(e.keyCode == 97) servo_left();
   else if(e.keyCode == 119) servo_up();

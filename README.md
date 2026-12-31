@@ -44,3 +44,40 @@ Pan/tilt
 For the Pimoroni Pan-Tilt HAT, run `./install_pantilt.sh` after installing.
 Add the web folder if it isn't `/var/www/html`. Settings, including reversed
 directions, are in `/etc/rpicam-pantilt.conf`.
+
+Pan/tilt is optional. Without it, the web page doesn't show the arrows.
+
+Cameras and sizes
+-----------------
+
+There is nothing to set up for a particular camera. Any camera that
+`rpicam-hello --list-cameras` shows should work, and the web page offers the
+sizes that the fitted camera allows. Photos use the camera's full size unless
+you choose a smaller one.
+
+| Camera | Sensor | Largest photo | Largest video |
+|--------|--------|---------------|---------------|
+| Camera Module 1, and many low-cost modules | OV5647 | 2592 x 1944 | 1920 x 1080 |
+| Camera Module 2 | IMX219 or IMX355 | 3280 x 2464 | 1920 x 1080 |
+| Camera Module 3 | IMX708 | 4608 x 2592 | 1920 x 1080 |
+| HQ Camera | IMX477 | 4056 x 3040 | 1920 x 1080 |
+| AI Camera | IMX500 | 4056 x 3040 | 1920 x 1080 |
+| Global Shutter Camera | IMX296 | 1456 x 1088 | 1456 x 818 for 16:9 |
+
+* Video stops at 1920 x 1080, which is the limit of the H.264 encoder built
+  into the Pi Zero to Pi 4.
+* These are the limits of the camera and encoder, not sizes that have been
+  tested on every Pi. A Pi Zero has 512 MB of memory, which may not be enough
+  for the 12 megapixel cameras. If a photo doesn't fit, a half-size one is
+  taken instead and the log says so.
+* A photo pauses the live view for a moment. During a recording, photos are
+  taken from the video, so they are the size of the video.
+
+Not supported on Trixie
+-----------------------
+
+The old camera software had features with no direct replacement, so their
+controls have been removed: image and colour effects, video stabilisation, raw
+layer, motion vectors, HDMI preview and the MMAL encoder settings.
+
+Annotation text, zoom and built-in motion detection don't work yet.
