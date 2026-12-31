@@ -43,6 +43,13 @@ class PanTiltTests(unittest.TestCase):
             finally:
                 os.close(pipe)
 
+    def test_an_ordinary_file_is_replaced_by_a_pipe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "FIFO_pipan"
+            path.write_text("servo 60 100 ")
+            os.close(pantilt.open_pipe(str(path)))
+            self.assertTrue(path.is_fifo())
+
 
 if __name__ == "__main__":
     unittest.main()

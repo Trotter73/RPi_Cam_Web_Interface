@@ -147,11 +147,15 @@ class PanTilt:
 
 
 def open_pipe(path):
+    if os.path.isfile(path):
+        # Older web pages made an ordinary file if an arrow was pressed too early.
+        logging.info("Replacing the ordinary file %s with a pipe", path)
+        os.remove(path)
     if not os.path.exists(path):
         os.mkfifo(path)
         os.chmod(path, 0o666)
     elif not stat.S_ISFIFO(os.stat(path).st_mode):
-        raise SystemExit(f"{path} is an ordinary file, not a pipe. Delete it and try again.")
+        raise SystemExit(f"{path} is not a pipe. Remove it and try again.")
     # Opening for writing too means the pipe never reports end of file, and the
     # web page never has to wait for us between messages.
     return os.open(path, os.O_RDWR | os.O_NONBLOCK)

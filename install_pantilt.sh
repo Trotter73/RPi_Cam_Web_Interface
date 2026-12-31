@@ -1,10 +1,15 @@
 #!/bin/bash
 # Installs the pan/tilt service for the Pimoroni Pan-Tilt HAT.
-# Usage: ./install_pantilt.sh [web folder]     (default /var/www/html)
+# Usage: ./install_pantilt.sh [web folder]
+# The folder is normally found from config.txt, which install.sh writes.
 set -e
 
-web="${1:-/var/www/html}"
 here="$(dirname "$(readlink -f "$0")")"
+rpicamdir="html"
+if [ -e "$here/config.txt" ]; then
+   source "$here/config.txt"
+fi
+web="${1:-/var/www${rpicamdir:+/$rpicamdir}}"
 
 if [ ! -e "$web/pipan.php" ]; then
    echo "RPi Cam isn't in $web. Give its folder, for example: $0 /var/www/picam"
@@ -57,6 +62,16 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 UNIT
+
+# The pipe must exist before the arrows can be pressed.
+sudo systemctl stop rpicam-pantilt 2>/dev/null || true
+if [ ! -p "$web/FIFO_pipan" ]; then
+   sudo rm -f "$web/FIFO_pipan"
+   sudo mkfifo "$web/FIFO_pipan"
+fi
+sudo chown www-data:www-data "$web/FIFO_pipan"
+sudo chmod 666 "$web/FIFO_pipan"
+sudo install -m 644 -o www-data -g www-data "$here/www/pipan.php" "$web/pipan.php"
 
 # Show the arrows on the web page, starting from the centre.
 if [ -e "$web/pipan_off" ]; then

@@ -42,7 +42,7 @@ Pan/tilt
 --------
 
 For the Pimoroni Pan-Tilt HAT, run `./install_pantilt.sh` after installing.
-Add the web folder if it isn't `/var/www/html`. Settings, including reversed
+It finds the web folder by itself. Settings, including reversed
 directions, are in `/etc/rpicam-pantilt.conf`.
 
 Pan/tilt is optional. Without it, the web page doesn't show the arrows.
